@@ -434,6 +434,13 @@ diagnostic message).  This also enables hover popups when
 (advice-add 'flymake-show-buffer-diagnostics :after
             #'lean4--flymake-show-buffer-diagnostics-setup)
 
+;; Newer Flymake (Emacs 31, or Flymake from GNU ELPA) only runs backends
+;; in untrusted buffers if they are marked safe.  Eglot's backend just
+;; relays what the language server reports, so it is; recent Eglot
+;; versions say so themselves, but older ones paired with a newer Flymake
+;; would silently show no Lean diagnostics at all.
+(put 'eglot-flymake-backend 'flymake-always-safe t)
+
 ;; Eglot init
 (defun lean4--server-command ()
   "Return the full server command as a list of strings.

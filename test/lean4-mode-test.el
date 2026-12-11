@@ -280,6 +280,10 @@ no language server is started."
       (should (equal lean4--diagnostics-pending
                      (list (cons 'server "file:///B.lean")))))))
 
+(ert-deftest lean4-test-eglot-backend-marked-safe ()
+  "Diagnostics must not be disabled in untrusted buffers by newer Flymake."
+  (should (function-get 'eglot-flymake-backend 'flymake-always-safe)))
+
 (ert-deftest lean4-test-flymake-compat-list-message ()
   (let ((args (list (current-buffer) 1 2 :error
                     (list "Lean 4" nil "first line\nsecond line")
