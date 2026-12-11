@@ -36,6 +36,7 @@
 (require 'lean4-util)
 (require 'eglot)
 (require 'magit-section)
+(require 'xref)
 
 (defgroup lean4-info nil
   "Lean Info."
@@ -65,6 +66,8 @@ Also choose settings used for the *Lean Goal* buffer."
       (add-hook 'eldoc-documentation-functions #'lean4-info-eldoc-function
                 nil t)
       (eldoc-mode)
+      ;; M-. (and evil's gd) on a goal subterm jumps to its definition.
+      (add-hook 'xref-backend-functions #'lean4-info-xref-backend nil t)
       (set-input-method "Lean")
       (set-syntax-table lean4-syntax-table)
       (setq buffer-read-only t))))
@@ -145,6 +148,12 @@ every goal on every refresh is the main cost otherwise."
       (erase-buffer)
       (insert s)
       (font-lock-fontify-region (point-min) (point-max))
+      (let ((pos (point-min)))
+        (while (setq pos (text-property-not-all pos (point-max) 'lean4-diff nil))
+          (let ((end (next-single-property-change pos 'lean4-diff nil (point-max))))
+            (add-face-text-property pos end
+                                    (lean4-info--diff-face (get-text-property pos 'lean4-diff)))
+            (setq pos end))))
       (buffer-string))))
 
 (defun lean4-mk-message-section (value caption errors)
@@ -305,38 +314,132 @@ server restarts, not on every refresh."
              (setq lean4--rpc-timer nil)
              (lean4--rpc-reset)))))
 
+;;;; Goal display options
+
+(defcustom lean4-info-show-diffs t
+  "When non-nil, highlight what the tactic at point changes in the goals.
+Parts about to change are shown with `lean4-info-diff-removed', parts
+that just changed with `lean4-info-diff-inserted'.  This needs widget
+goals (`lean4-info-plain' set to nil)."
+  :type 'boolean
+  :group 'lean4-info)
+
+(defcustom lean4-info-hide-instances nil
+  "When non-nil, hide typeclass instance hypotheses in the goal display."
+  :type 'boolean
+  :group 'lean4-info)
+
+(defcustom lean4-info-hide-types nil
+  "When non-nil, hide hypotheses that are types (such as `α : Type')."
+  :type 'boolean
+  :group 'lean4-info)
+
+(defcustom lean4-info-hide-let-values nil
+  "When non-nil, hide the values of `let' hypotheses (`x : T := v')."
+  :type 'boolean
+  :group 'lean4-info)
+
+(defcustom lean4-info-hide-inaccessible nil
+  "When non-nil, hide hypotheses with inaccessible names (`h✝')."
+  :type 'boolean
+  :group 'lean4-info)
+
+(defface lean4-info-diff-inserted
+  '((t :inherit diff-refine-added))
+  "Face for goal parts the tactic at point has just introduced or changed."
+  :group 'lean4-info)
+
+(defface lean4-info-diff-removed
+  '((t :inherit diff-refine-removed))
+  "Face for goal parts the tactic at point is about to change or remove."
+  :group 'lean4-info)
+
+(defun lean4-info--true-p (value)
+  "Return non-nil if the JSON VALUE is true (not nil or :json-false)."
+  (eq value t))
+
+(defun lean4-info--mark-diff (string status)
+  "Mark the parts of STRING that have no diff status yet with STATUS.
+STATUS is a Lean DiffTag such as \"wasChanged\" or \"willDelete\".
+Inner (more specific) statuses take precedence over outer ones."
+  (when (and lean4-info-show-diffs status (stringp status))
+    (let ((pos 0) (len (length string)))
+      (while (< pos len)
+        (let ((next (next-single-property-change pos 'lean4-diff string len)))
+          (unless (get-text-property pos 'lean4-diff string)
+            (put-text-property pos next 'lean4-diff status string))
+          (setq pos next)))))
+  string)
+
+(defun lean4-info--diff-face (status)
+  "Return the face for Lean diff STATUS."
+  (if (string-prefix-p "will" status)
+      'lean4-info-diff-removed
+    'lean4-info-diff-inserted))
+
+(defun lean4-info--hyp-visible-names (hyp)
+  "Return the names of HYP to display, or nil to hide it entirely."
+  (let ((names (append (plist-get hyp :names) nil)))
+    (unless (or (and lean4-info-hide-instances
+                     (lean4-info--true-p (plist-get hyp :isInstance)))
+                (and lean4-info-hide-types
+                     (lean4-info--true-p (plist-get hyp :isType))))
+      (if lean4-info-hide-inaccessible
+          (seq-remove (lambda (name) (string-search "✝" name)) names)
+        names))))
+
 (defun lean4-info-parse-goal (goal)
-  "Parse GOAL into propertized string."
+  "Parse GOAL into propertized string.
+Hypotheses are filtered according to `lean4-info-hide-instances',
+`lean4-info-hide-types' and `lean4-info-hide-inaccessible'."
   (let* ((userName (plist-get goal :userName))
          (type (plist-get goal :type))
          (hyps (plist-get goal :hyps))
          (goalPrefix (plist-get goal :goalPrefix))
          (ctx (plist-get goal :ctx))
-         (p (plist-get ctx :p)))
-    (concat
-     (when userName (concat "case " userName "\n"))
-     (mapconcat (lambda (hyp)
-                  (lean4-info-parse-hyp hyp (list p)))
-                hyps "\n")
-     "\n"
-     goalPrefix
-     (lean4-info-parse-type type (list p)))))
+         (p (plist-get ctx :p))
+         (hyp-strings (delq nil (mapcar (lambda (hyp)
+                                          (lean4-info-parse-hyp hyp (list p)))
+                                        hyps)))
+         (result
+          (concat
+           (when userName (concat "case " userName "\n"))
+           (mapconcat #'identity hyp-strings "\n")
+           (when hyp-strings "\n")
+           goalPrefix
+           (lean4-info-parse-type type (list p)))))
+    (cond ((lean4-info--true-p (plist-get goal :isInserted))
+           (lean4-info--mark-diff result "wasInserted"))
+          ((lean4-info--true-p (plist-get goal :isRemoved))
+           (lean4-info--mark-diff result "willDelete"))
+          (t result))))
 
 (defun lean4-info-parse-hyp (hyp ps)
-  "Parse hypothesis HYP into propertized string.
+  "Parse hypothesis HYP into propertized string, or nil if it is hidden.
 PS is a list of tag IDs."
-  (let* ((type (plist-get hyp :type))
-         (names (plist-get hyp :names)))
-    (concat (mapconcat #'identity names
-                       (propertize " " 'lean4-p ps))
-            (propertize " : " 'lean4-p ps)
-            (lean4-info-parse-type type ps))))
+  (when-let* ((names (lean4-info--hyp-visible-names hyp)))
+    (let* ((type (plist-get hyp :type))
+           (val (plist-get hyp :val))
+           (result
+            (concat (mapconcat #'identity names (propertize " " 'lean4-p ps))
+                    (propertize " : " 'lean4-p ps)
+                    (lean4-info-parse-type type ps)
+                    (when (and val (not lean4-info-hide-let-values))
+                      (concat (propertize " := " 'lean4-p ps)
+                              (lean4-info-parse-type val ps))))))
+      (cond ((lean4-info--true-p (plist-get hyp :isInserted))
+             (lean4-info--mark-diff result "wasInserted"))
+            ((lean4-info--true-p (plist-get hyp :isRemoved))
+             (lean4-info--mark-diff result "willDelete"))
+            (t result)))))
 
 (defun lean4-info-parse-type (type ps)
   "Parse TYPE into propertized string.
 PS is a list of tag IDs."
   (let* ((tag (plist-get type :tag)))
-    (lean4-info-parse-tag tag ps)))
+    (if tag
+        (lean4-info-parse-tag tag ps)
+      (lean4-info-parse-expr type ps))))
 
 (defun lean4-info-parse-tag (tag ps)
   "Parse TAG into propertized string.
@@ -345,26 +448,23 @@ PS is a list of tag IDs."
          (info (plist-get tag0 :info))
          (p (plist-get info :p))
          (tag1 (aref tag 1)))
-    (lean4-info-parse-expr tag1 (cons p ps))))
+    (lean4-info--mark-diff (lean4-info-parse-expr tag1 (cons p ps))
+                           (plist-get tag0 :diffStatus))))
 
 (defun lean4-info-parse-expr (expr &optional ps)
   "Parse EXPR into propertized string.
 PS is a list of tag IDs."
-  (cond
-   ((equal (car expr) :text)
-    (if ps
-        (propertize (cadr expr) 'lean4-p ps)
-      (cadr expr)))
-   ((equal (car expr) :append)
-    (mapconcat (lambda (item)
-                 (cond
-                  ((equal (car item) :text)
-                   (if ps
-                       (propertize (cadr item) 'lean4-p ps)
-                     (cadr item)))
-                  ((equal (car item) :tag)
-                   (lean4-info-parse-tag (cadr item) ps))))
-               (cadr expr)))))
+  (pcase (car expr)
+    (:text (if ps
+               (propertize (cadr expr) 'lean4-p ps)
+             (copy-sequence (cadr expr))))
+    (:append (mapconcat (lambda (item) (lean4-info-parse-expr item ps))
+                        (cadr expr)))
+    (:tag (lean4-info-parse-tag (cadr expr) ps))
+    (_ "")))
+
+(defvar lean4-info--source-buffer nil
+  "The Lean buffer whose goals the info buffer last showed.")
 
 (defun lean4-info-buffer-refresh ()
   "Refresh the *Lean Goal* buffer."
@@ -382,6 +482,7 @@ PS is a list of tag IDs."
                 (setq lean4-info--term-goal term-goal)
                 (lean4-info-buffer-redisplay))))))
     (when (and server (lean4-info-buffer-active lean4-info-buffer-name))
+      (setq lean4-info--source-buffer buf)
       (if lean4-info-plain
           (progn
             (jsonrpc-async-request
@@ -432,6 +533,92 @@ PS is a list of tag IDs."
   (interactive)
   (lean4-toggle-info-buffer lean4-info-buffer-name)
   (lean4-info-buffer-refresh))
+
+(defconst lean4-info--filters
+  '(("instances" . lean4-info-hide-instances)
+    ("types" . lean4-info-hide-types)
+    ("let values" . lean4-info-hide-let-values)
+    ("inaccessible names" . lean4-info-hide-inaccessible)
+    ("diffs (show)" . lean4-info-show-diffs))
+  "Goal display options toggled by `lean4-info-toggle-filter'.")
+
+(defun lean4-info-toggle-filter (option)
+  "Toggle the goal display OPTION and redraw the goals.
+Interactively, choose among hiding instances, types, `let' values
+and inaccessible hypotheses, and showing goal diffs."
+  (interactive
+   (let ((choices (mapcar (lambda (f)
+                            (cons (format "%s [%s]" (car f)
+                                          (if (symbol-value (cdr f)) "on" "off"))
+                                  (cdr f)))
+                          lean4-info--filters)))
+     (list (cdr (assoc (completing-read "Toggle: " choices nil t) choices)))))
+  (set option (not (symbol-value option)))
+  (message "%s: %s" option (if (symbol-value option) "on" "off"))
+  (lean4-info-rerender))
+
+(defun lean4-info-rerender ()
+  "Fetch and redraw the goals for the Lean buffer last shown."
+  (interactive)
+  (when (buffer-live-p lean4-info--source-buffer)
+    (with-current-buffer lean4-info--source-buffer
+      (lean4-info-buffer-refresh))))
+
+;;;; Go to definition from the goal buffer
+
+(defun lean4-info-xref-backend ()
+  "Xref backend for subterms of widget goals in the info buffer."
+  (when (and (get-text-property (point) 'lean4-p) lean4--rpc-server)
+    'lean4-info))
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql lean4-info)))
+  "Return the goal subterm at point, carrying its widget tags."
+  (when-let* ((ps (get-text-property (point) 'lean4-p)))
+    (propertize (or (thing-at-point 'symbol t) "term") 'lean4-p ps)))
+
+(defun lean4-info--location-to-xref (summary link)
+  "Return an xref for the LSP LocationLink LINK, described by SUMMARY."
+  (let* ((uri (plist-get link :targetUri))
+         (range (or (plist-get link :targetSelectionRange)
+                    (plist-get link :targetRange)))
+         (start (plist-get range :start)))
+    (xref-make summary
+               (xref-make-file-location (eglot-uri-to-path uri)
+                                        (1+ (plist-get start :line))
+                                        (plist-get start :character)))))
+
+(defun lean4-info--goto-locations (kind ps)
+  "Ask the server where the subterm tagged PS is defined.
+KIND is \"definition\" or \"type\".  Return a list of LocationLinks."
+  (append
+   (jsonrpc-request lean4--rpc-server :$/lean/rpc/call
+                    `(:method "Lean.Widget.getGoToLocation"
+                              :sessionId ,lean4--rpc-sessionId
+                              :textDocument ,lean4--rpc-textDocument
+                              :position ,lean4--rpc-position
+                              :params (:kind ,kind :info (:p ,(car ps)))))
+   nil))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql lean4-info)) identifier)
+  "Return where the goal subterm IDENTIFIER is defined."
+  (let ((ps (get-text-property 0 'lean4-p identifier)))
+    (mapcar (lambda (link) (lean4-info--location-to-xref identifier link))
+            (lean4-info--goto-locations "definition" ps))))
+
+(cl-defmethod xref-backend-identifier-completion-table ((_backend (eql lean4-info)))
+  "Goal subterms cannot be completed by name."
+  nil)
+
+(defun lean4-info-goto-type-definition ()
+  "Jump to the definition of the type of the goal subterm at point."
+  (interactive)
+  (let ((ps (or (get-text-property (point) 'lean4-p)
+                (user-error "No goal subterm at point"))))
+    (if-let* ((links (lean4-info--goto-locations "type" ps)))
+        (xref-pop-to-location
+         (lean4-info--location-to-xref (or (thing-at-point 'symbol t) "type")
+                                       (car links)))
+      (user-error "No type definition found"))))
 
 (defun lean4-info--widget-region (&optional pos)
   "Return the region of the widget at POS.

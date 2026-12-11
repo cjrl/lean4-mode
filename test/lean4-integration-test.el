@@ -15,7 +15,7 @@
 (require 'cl-lib)
 (require 'lean4-mode)
 
-(defconst lean4-itest-timeout 60
+(defconst lean4-itest-timeout (string-to-number (or (getenv "LEAN4_TEST_TIMEOUT") "60"))
   "Seconds to wait for the Lean server before failing.")
 
 (defconst lean4-itest-source "\
@@ -27,6 +27,14 @@ theorem and_swap (p q : Prop) (hp : p) (hq : q) : q ∧ p := by
 #check Nat.succ
 
 def broken : Nat := undefinedThing
+
+example (a b c : Nat) (h : a = b) (h2 : b = c) : a = c := by
+  rw [h]
+  exact h2
+
+example : True := by
+  let n := 3
+  trivial
 "
   "Contents of the test project's Demo.lean.")
 
@@ -53,6 +61,11 @@ def broken : Nat := undefinedThing
                 "[[lean_lib]]\nname = \"Demo\"\n"))
       (with-temp-file (expand-file-name "Demo.lean" dir)
         (insert lean4-itest-source))
+      (make-directory (expand-file-name "Demo" dir))
+      (with-temp-file (expand-file-name "Demo/Helper.lean" dir)
+        (insert "def helper : Nat := 1\n"))
+      (with-temp-file (expand-file-name "Demo/User.lean" dir)
+        (insert "import Demo.Helper\n\ntheorem uses : helper = 1 := by\n  rfl\n"))
       (add-hook 'kill-emacs-hook (lambda () (delete-directory dir t)))
       (setq lean4-itest--project dir)))
   lean4-itest--project)
@@ -200,6 +213,116 @@ differ between versions (`eglot-error', `refactor-error', ...)."
         ;; the start of "undefinedThing".
         (should (= (compilation--loc->col loc) 21)))))
     (kill-buffer compilation-buffer)))
+
+;;;; Goal display, markers, imports
+
+(defun lean4-itest--show-goals-at (target)
+  "Show widget goals at the start of TARGET; return the goal buffer text."
+  (lean4-ensure-info-buffer lean4-info-buffer-name)
+  (lean4-itest--goto target)
+  (with-current-buffer lean4-info-buffer-name
+    (let ((inhibit-read-only t)) (erase-buffer)))
+  (lean4-info-buffer-refresh)
+  (lean4-itest--wait-until #'lean4-itest--goal-buffer-text
+                           (format "goals at %s" target)))
+
+(defun lean4-itest--face-at-goal-text (regexp group)
+  "Return the faces at match GROUP of REGEXP in the goal buffer."
+  (with-current-buffer lean4-info-buffer-name
+    (goto-char (point-min))
+    (re-search-forward regexp)
+    (ensure-list (get-text-property (match-beginning group) 'face))))
+
+(ert-deftest lean4-itest-goals-accomplished-marks ()
+  (lean4-itest-with-demo
+    ;; The first theorem's proof is complete; the error in `broken' is
+    ;; not a tactic proof and gets no mark.
+    (lean4-itest--wait-until (lambda () lean4-markers--overlays) "goal marks")
+    (let ((lines (mapcar (lambda (ov) (line-number-at-pos (overlay-start ov)))
+                         lean4-markers--overlays)))
+      (should (memq 1 lines))
+      (should-not (memq 8 lines)))
+    ;; The silent "Goals accomplished!" messages stay out of Flymake.
+    (should-not (seq-some (lambda (d) (string-search "Goals accomplished"
+                                                      (flymake-diagnostic-text d)))
+                          (flymake-diagnostics)))))
+
+(ert-deftest lean4-itest-goal-diffs ()
+  (lean4-itest-with-demo
+    (let ((lean4-info-plain nil)
+          (lean4-info-show-diffs t)
+          (lean4-info-refresh-even-if-invisible t))
+      (let ((text (lean4-itest--show-goals-at "rw [h]")))
+        (should (string-match-p "⊢ a = c" text)))
+      ;; `rw [h]' is about to change the `a' in the goal.
+      (should (memq 'lean4-info-diff-removed
+                    (lean4-itest--face-at-goal-text "⊢ \\(a\\) = c" 1)))
+      (should-not (memq 'lean4-info-diff-removed
+                        (lean4-itest--face-at-goal-text "⊢ a = \\(c\\)" 1))))))
+
+(ert-deftest lean4-itest-let-values-in-widget-goals ()
+  (lean4-itest-with-demo
+    (let ((lean4-info-plain nil)
+          (lean4-info-refresh-even-if-invisible t))
+      (should (string-match-p "n : Nat := 3" (lean4-itest--show-goals-at "trivial"))))))
+
+(ert-deftest lean4-itest-goal-buffer-goto-definition ()
+  (lean4-itest-with-demo
+    (let ((lean4-info-plain nil)
+          (lean4-info-refresh-even-if-invisible t))
+      (lean4-itest--show-goals-at "exact h2")
+      (with-current-buffer lean4-info-buffer-name
+        (goto-char (point-min))
+        (search-forward "Nat")
+        (backward-char 1)
+        (let* ((backend (xref-find-backend))
+               (xrefs (xref-backend-definitions
+                       backend (xref-backend-identifier-at-point backend)))
+               (file (xref-file-location-file (xref-item-location (car xrefs)))))
+          (should (eq backend 'lean4-info))
+          (should (string-suffix-p "Init/Prelude.lean" file)))))))
+
+(ert-deftest lean4-itest-stale-imports-notice ()
+  (skip-unless (executable-find "lake"))
+  (let* ((root (lean4-itest--project))
+         (lean4-stale-imports-action 'notify)
+         (user (find-file-noselect (expand-file-name "Demo/User.lean" root)))
+         (helper nil)
+         (inhibit-message t))
+    (unwind-protect
+        (progn
+          (with-current-buffer user
+            (set-window-buffer (selected-window) user)
+            (run-hooks 'post-command-hook)
+            (lean4-itest--wait-until #'eglot-current-server "server connection")
+            (lean4-itest--wait-until (lambda () lean4-markers--overlays)
+                                     "User.lean to elaborate"))
+          ;; Change the dependency and save it.
+          (setq helper (find-file-noselect (expand-file-name "Demo/Helper.lean" root)))
+          (with-current-buffer helper
+            (run-hooks 'post-command-hook)
+            (goto-char (point-min))
+            (search-forward ":= 1")
+            (replace-match ":= 2")
+            (save-buffer))
+          (with-current-buffer user
+            (lean4-itest--wait-until (lambda () lean4-markers--stale) "stale imports report")
+            (lean4-itest--wait-until (lambda () (stringp header-line-format)) "header line")
+            (should (string-match-p "Imports are out of date" header-line-format))
+            ;; Rebuilding clears the notice, and the proof now fails.
+            (lean4-refresh-file-dependencies)
+            (lean4-itest--wait-until (lambda () (not lean4-markers--stale)) "fresh diagnostics")
+            (lean4-itest--wait-until (lambda () (seq-some #'lean4-itest--error-p (flymake-diagnostics)))
+                                     "the error from the changed dependency")
+            (should-not (stringp header-line-format))))
+      (when helper
+        (with-current-buffer helper
+          (goto-char (point-min))
+          (when (search-forward ":= 2" nil t) (replace-match ":= 1") (save-buffer)))
+        (kill-buffer helper))
+      (let ((server (with-current-buffer user (eglot-current-server))))
+        (kill-buffer user)
+        (when server (ignore-errors (eglot-shutdown server)))))))
 
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here

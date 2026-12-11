@@ -284,20 +284,54 @@ no language server is started."
   "Diagnostics must not be disabled in untrusted buffers by newer Flymake."
   (should (function-get 'eglot-flymake-backend 'flymake-always-safe)))
 
-(ert-deftest lean4-test-flymake-compat-list-message ()
-  (let ((args (list (current-buffer) 1 2 :error
-                    (list "Lean 4" nil "first line\nsecond line")
-                    (list (cons 'eglot-lsp-diag nil)))))
-    (lean4--flymake-diag-compat args)
-    (should (equal (nth 4 args) "first line second line"))
-    (should (equal (alist-get 'lean4-full-message (nth 5 args))
-                   "first line\nsecond line"))
-    (should (assq 'eglot-lsp-diag (nth 5 args)))))
+(defmacro lean4-test-with-lean-buffer (&rest body)
+  "Run BODY in a temporary `lean4-mode' buffer."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (let ((lean4-mode-hook nil)) (lean4-mode))
+     ,@body))
+
+(ert-deftest lean4-test-flymake-compat-list-message-old-flymake ()
+  (lean4-test-with-lean-buffer
+    (let ((lean4--flymake-structured-text-p nil)
+          (args (list (current-buffer) 1 2 :error
+                      (list "Lean 4" nil "first line\nsecond line")
+                      (list (cons 'eglot-lsp-diag nil)))))
+      (lean4--flymake-diag-compat args)
+      (should (equal (nth 4 args) "first line second line"))
+      (should (equal (alist-get 'lean4-full-message (nth 5 args))
+                     "first line\nsecond line"))
+      (should (assq 'eglot-lsp-diag (nth 5 args))))))
+
+(ert-deftest lean4-test-flymake-compat-list-message-new-flymake ()
+  "Flymake 1.4+ keeps (ORIGIN CODE MESSAGE); only the message is flattened."
+  (lean4-test-with-lean-buffer
+    (let ((lean4--flymake-structured-text-p t)
+          (args (list (current-buffer) 1 2 :error
+                      (list "Lean 4" "E1" "first line\nsecond line")
+                      nil)))
+      (lean4--flymake-diag-compat args)
+      (should (equal (nth 4 args) '("Lean 4" "E1" "first line second line"))))))
 
 (ert-deftest lean4-test-flymake-compat-string-without-data ()
-  (let ((args (list (current-buffer) 1 2 :error "a\nb")))
+  (lean4-test-with-lean-buffer
+    (let ((args (list (current-buffer) 1 2 :error "a\nb")))
+      (lean4--flymake-diag-compat args)
+      (should (equal args (list (current-buffer) 1 2 :error "a b"))))))
+
+(ert-deftest lean4-test-flymake-compat-leaves-other-modes-alone ()
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (let ((args (list (current-buffer) 1 2 :error "line 1\nline 2" (list (cons 'x 1)))))
+      (lean4--flymake-diag-compat args)
+      (should (equal (nth 4 args) "line 1\nline 2"))
+      (should (equal (nth 5 args) (list (cons 'x 1))))))
+  (let ((args (list "/tmp/foo.py" '(1 . 0) nil :error "a\nb")))
     (lean4--flymake-diag-compat args)
-    (should (equal args (list (current-buffer) 1 2 :error "a b")))))
+    (should (equal (nth 4 args) "a\nb")))
+  (let ((args (list "/tmp/Foo.lean" '(1 . 0) nil :error "a\nb")))
+    (lean4--flymake-diag-compat args)
+    (should (equal (nth 4 args) "a b"))))
 
 ;;;; Code actions
 
@@ -414,6 +448,269 @@ no language server is started."
                  (list :code -32900 :message "Outdated RPC session"))
         (should-not lean4--rpc-sessionId)
         (should (= refreshes 1))))))
+
+;;;; Goal diffs and filters
+
+(defun lean4-test-tag (p expr &optional diff)
+  "Return a widget tag with id P around EXPR, with optional DIFF status."
+  (list :tag (vector (append (list :info (list :p p) :subexprPos "/")
+                             (when diff (list :diffStatus diff)))
+                     expr)))
+
+(defun lean4-test-hyp (names type &rest props)
+  "Return a hypothesis bundle for NAMES of TYPE with extra PROPS."
+  (append (list :names (vconcat names) :type (lean4-test-tag "h" (list :text type)))
+          props))
+
+(defun lean4-test-goal (hyps type &rest props)
+  "Return an interactive goal with HYPS and TYPE (a widget expr)."
+  (append (list :ctx (list :p "ctx") :goalPrefix "⊢ "
+                :hyps (vconcat hyps) :type type)
+          props))
+
+(defun lean4-test-diff-at (string substring)
+  "Return the lean4-diff status at the first SUBSTRING in STRING."
+  (get-text-property (string-search substring string) 'lean4-diff string))
+
+(ert-deftest lean4-test-diff-status-marks-subterms ()
+  (let* ((lean4-info-show-diffs t)
+         (type (lean4-test-tag "1" (list :append
+                                         (vector (lean4-test-tag "2" '(:text "a") "willChange")
+                                                 '(:text " = ")
+                                                 (lean4-test-tag "3" '(:text "c"))))))
+         (s (lean4-info-parse-goal (lean4-test-goal nil type))))
+    (should (equal (substring-no-properties s) "⊢ a = c"))
+    (should (equal (lean4-test-diff-at s "a") "willChange"))
+    (should-not (lean4-test-diff-at s "c"))))
+
+(ert-deftest lean4-test-diff-inner-status-wins ()
+  (let* ((lean4-info-show-diffs t)
+         (type (lean4-test-tag "1" (list :append
+                                         (vector (lean4-test-tag "2" '(:text "x") "wasInserted")
+                                                 '(:text " + y")))
+                               "wasChanged"))
+         (s (lean4-info-parse-goal (lean4-test-goal nil type))))
+    (should (equal (lean4-test-diff-at s "x") "wasInserted"))
+    (should (equal (lean4-test-diff-at s "y") "wasChanged"))))
+
+(ert-deftest lean4-test-diff-hypothesis-and-goal-flags ()
+  (let* ((lean4-info-show-diffs t)
+         (hyps (list (lean4-test-hyp '("h") "p" :isInserted t)
+                     (lean4-test-hyp '("old") "q" :isRemoved t)
+                     (lean4-test-hyp '("same") "r" :isInserted :json-false)))
+         (s (lean4-info-parse-goal (lean4-test-goal hyps '(:text "p")))))
+    (should (equal (lean4-test-diff-at s "h :") "wasInserted"))
+    (should (equal (lean4-test-diff-at s "old") "willDelete"))
+    ;; :json-false is false.
+    (should-not (lean4-test-diff-at s "same"))
+    (let ((removed (lean4-info-parse-goal
+                    (lean4-test-goal nil '(:text "p") :isRemoved t))))
+      (should (equal (lean4-test-diff-at removed "p") "willDelete")))))
+
+(ert-deftest lean4-test-diffs-can-be-turned-off ()
+  (let* ((lean4-info-show-diffs nil)
+         (s (lean4-info-parse-goal
+             (lean4-test-goal (list (lean4-test-hyp '("h") "p" :isInserted t))
+                              (lean4-test-tag "1" '(:text "a") "willChange")))))
+    (should-not (text-property-not-all 0 (length s) 'lean4-diff nil s))))
+
+(ert-deftest lean4-test-diff-faces-applied-after-fontification ()
+  (let* ((lean4-info-show-diffs t)
+         (s (lean4-info--fontify-string
+             (lean4-info-parse-goal
+              (lean4-test-goal nil (lean4-test-tag "1" (list :append
+                                                             (vector (lean4-test-tag "2" '(:text "a") "willChange")
+                                                                     '(:text " = ")
+                                                                     (lean4-test-tag "3" '(:text "b") "wasChanged")))))))))
+    (should (memq 'lean4-info-diff-removed
+                  (ensure-list (get-text-property (string-search "a" s) 'face s))))
+    (should (memq 'lean4-info-diff-inserted
+                  (ensure-list (get-text-property (string-search "b" s) 'face s))))
+    ;; Font-lock's own faces survive alongside the diff face.
+    (should (memq 'font-lock-keyword-face
+                  (ensure-list (get-text-property (string-search "⊢" s) 'face s))))))
+
+(ert-deftest lean4-test-let-values-shown-and-hidable ()
+  (let ((goal (lean4-test-goal (list (lean4-test-hyp '("n") "Nat" :val (lean4-test-tag "v" '(:text "3"))))
+                               '(:text "True"))))
+    (let ((lean4-info-hide-let-values nil))
+      (should (equal (substring-no-properties (lean4-info-parse-goal goal))
+                     "n : Nat := 3\n⊢ True")))
+    (let ((lean4-info-hide-let-values t))
+      (should (equal (substring-no-properties (lean4-info-parse-goal goal))
+                     "n : Nat\n⊢ True")))))
+
+(ert-deftest lean4-test-hypothesis-filters ()
+  (let ((goal (lean4-test-goal
+               (list (lean4-test-hyp '("α") "Type" :isType t)
+                     (lean4-test-hyp '("inst") "Inhabited α" :isInstance t)
+                     (lean4-test-hyp '("h✝" "x") "α")
+                     (lean4-test-hyp '("h✝¹") "α")
+                     (lean4-test-hyp '("y") "α" :isType :json-false))
+               '(:text "x = y"))))
+    (let ((lean4-info-hide-instances nil) (lean4-info-hide-types nil)
+          (lean4-info-hide-inaccessible nil))
+      (should (equal (substring-no-properties (lean4-info-parse-goal goal))
+                     "α : Type\ninst : Inhabited α\nh✝ x : α\nh✝¹ : α\ny : α\n⊢ x = y")))
+    (let ((lean4-info-hide-instances t) (lean4-info-hide-types t)
+          (lean4-info-hide-inaccessible t))
+      (should (equal (substring-no-properties (lean4-info-parse-goal goal))
+                     "x : α\ny : α\n⊢ x = y")))))
+
+(ert-deftest lean4-test-goal-without-hypotheses ()
+  (should (equal (substring-no-properties
+                  (lean4-info-parse-goal (lean4-test-goal nil '(:text "True"))))
+                 "⊢ True")))
+
+(ert-deftest lean4-test-parse-expr-direct-nested-tag ()
+  "A tag whose body is itself a tag must not render as nothing."
+  (should (equal (substring-no-properties
+                  (lean4-info-parse-type
+                   (lean4-test-tag "1" (lean4-test-tag "2" '(:text "inner"))) nil))
+                 "inner")))
+
+(ert-deftest lean4-test-toggle-filter-flips-and-rerenders ()
+  (let ((lean4-info-hide-instances nil)
+        (rerenders 0))
+    (cl-letf (((symbol-function 'lean4-info-rerender) (lambda () (cl-incf rerenders)))
+              (inhibit-message t))
+      (lean4-info-toggle-filter 'lean4-info-hide-instances)
+      (should lean4-info-hide-instances)
+      (lean4-info-toggle-filter 'lean4-info-hide-instances)
+      (should-not lean4-info-hide-instances)
+      (should (= rerenders 2)))))
+
+;;;; Go to definition from the goal buffer
+
+(ert-deftest lean4-test-goal-buffer-xref-definitions ()
+  (let ((lean4--rpc-server 'srv) (lean4--rpc-sessionId "s")
+        (lean4--rpc-textDocument '(:uri "file:///A.lean"))
+        (lean4--rpc-position '(:line 0 :character 0))
+        sent)
+    (with-temp-buffer
+      (insert (propertize "Nat" 'lean4-p '("7" "6" "ctx")) " plain")
+      (goto-char 2)
+      (should (eq (lean4-info-xref-backend) 'lean4-info))
+      (cl-letf (((symbol-function 'jsonrpc-request)
+                 (lambda (_server _method params &rest _)
+                   (setq sent params)
+                   (vector (list :targetUri "file:///toolchain/Init/Prelude.lean"
+                                 :targetSelectionRange
+                                 (list :start (list :line 1356 :character 10)
+                                       :end (list :line 1356 :character 13)))))))
+        (let* ((id (xref-backend-identifier-at-point 'lean4-info))
+               (xrefs (xref-backend-definitions 'lean4-info id))
+               (loc (xref-item-location (car xrefs))))
+          (should (equal (plist-get (plist-get sent :params) :info) '(:p "7")))
+          (should (equal (plist-get (plist-get sent :params) :kind) "definition"))
+          (should (equal (xref-file-location-file loc) "/toolchain/Init/Prelude.lean"))
+          (should (= (xref-file-location-line loc) 1357))
+          (should (= (xref-file-location-column loc) 10))))
+      ;; Plain text has no widget info: fall through to other backends.
+      (goto-char (point-max))
+      (should-not (lean4-info-xref-backend)))))
+
+(ert-deftest lean4-test-info-buffer-has-xref-backend ()
+  (let ((name " *lean4-test-goal*"))
+    (unwind-protect
+        (progn
+          (lean4-ensure-info-buffer name)
+          (with-current-buffer name
+            (should (memq #'lean4-info-xref-backend xref-backend-functions))))
+      (kill-buffer name))))
+
+;;;; Goals accomplished and stale imports
+
+(defun lean4-test-diag (line message &rest props)
+  "Return an LSP diagnostic at LINE with MESSAGE and extra PROPS."
+  (append (list :range (list :start (list :line line :character 0)
+                             :end (list :line (1+ line) :character 0))
+                :message message :severity 1)
+          props))
+
+(ert-deftest lean4-test-split-diagnostics ()
+  (pcase-let* ((diags (vector (lean4-test-diag 0 "Goals accomplished!" :isSilent t
+                                               :leanTags [2] :severity 3)
+                              (lean4-test-diag 4 "unsolved goals\n⊢ x = x" :leanTags [1])
+                              (lean4-test-diag 7 "unknown identifier")))
+               (`(,shown ,accomplished ,stale) (lean4-markers-split-diagnostics diags)))
+    (should (equal (mapcar (lambda (d) (plist-get d :message)) shown)
+                   '("unsolved goals\n⊢ x = x" "unknown identifier")))
+    (should (vectorp shown))
+    (should (equal (mapcar (lambda (r) (plist-get (plist-get r :start) :line)) accomplished)
+                   '(0)))
+    (should-not stale)))
+
+(ert-deftest lean4-test-split-diagnostics-detects-stale-imports ()
+  (dolist (msg '("Imports are out of date and must be rebuilt; use the \"Restart File\" command in your editor."
+                 "Imports are out of date and should be rebuilt; use the \"Restart File\" command in your editor."))
+    (should (nth 2 (lean4-markers-split-diagnostics
+                    (vector (lean4-test-diag 0 msg :severity 3))))))
+  (should-not (nth 2 (lean4-markers-split-diagnostics
+                      (vector (lean4-test-diag 0 "my Imports are out of date"))))))
+
+(defun lean4-test-marker-lines ()
+  "Return the 1-based lines that have a goals-accomplished mark."
+  (sort (mapcar (lambda (ov) (line-number-at-pos (overlay-start ov)))
+                (seq-filter (lambda (ov) (overlay-get ov 'lean4-goals-accomplished))
+                            (overlays-in (point-min) (point-max))))
+        #'<))
+
+(ert-deftest lean4-test-goals-accomplished-marks ()
+  (with-temp-buffer
+    (insert "theorem a : True := by\n  trivial\n\ntheorem b : True := by\n  trivial\n")
+    (let ((lean4-show-goals-accomplished t)
+          (ranges (list (plist-get (lean4-test-diag 0 "") :range)
+                        (plist-get (lean4-test-diag 3 "") :range))))
+      (lean4-markers-record ranges nil)
+      (lean4-markers-update-goals-accomplished)
+      (lean4-markers-update-goals-accomplished)
+      (should (equal (lean4-test-marker-lines) '(1 4)))
+      (let ((display (get-text-property 0 'display
+                                        (overlay-get (car lean4-markers--overlays) 'before-string))))
+        (should (eq (car display) 'left-fringe))
+        (should (eq (nth 1 display) 'lean4-goals-accomplished)))
+      ;; A later report with one proof broken drops its mark.
+      (lean4-markers-record (list (car ranges)) nil)
+      (lean4-markers-update-goals-accomplished)
+      (should (equal (lean4-test-marker-lines) '(1)))
+      (let ((lean4-show-goals-accomplished nil))
+        (lean4-markers-update-goals-accomplished)
+        (should-not (lean4-test-marker-lines))))))
+
+(ert-deftest lean4-test-stale-imports-header-line ()
+  (with-temp-buffer
+    (let ((lean4-mode-hook nil)) (lean4-mode))
+    (setq header-line-format "original")
+    (let ((lean4-stale-imports-action 'notify)
+          (inhibit-message t))
+      (lean4-markers-record nil t)
+      (lean4-markers-update-stale-imports)
+      (lean4-markers-update-stale-imports)
+      ;; (`format-mode-line' renders nothing in batch mode.)
+      (should (string-match-p "Imports are out of date" header-line-format))
+      (should (string-match-p "C-c C-d" header-line-format))
+      (lean4-markers-record nil nil)
+      (lean4-markers-update-stale-imports)
+      (should (equal header-line-format "original")))))
+
+(ert-deftest lean4-test-stale-imports-auto-restart-once ()
+  (with-temp-buffer
+    (let ((lean4-stale-imports-action 'restart)
+          (restarts 0)
+          (inhibit-message t))
+      (cl-letf (((symbol-function 'lean4-refresh-file-dependencies)
+                 (lambda () (cl-incf restarts))))
+        (lean4-markers-record nil t)
+        (lean4-markers-update-stale-imports)
+        ;; Still stale (e.g. the dependency failed to build): no loop.
+        (lean4-markers-update-stale-imports)
+        (should (= restarts 1))
+        (lean4-markers-record nil nil)
+        (lean4-markers-update-stale-imports)
+        (lean4-markers-record nil t)
+        (lean4-markers-update-stale-imports)
+        (should (= restarts 2))))))
 
 ;;;; Fringe
 

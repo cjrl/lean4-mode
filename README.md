@@ -20,6 +20,20 @@ What this fork adds
   colors) are parsed by `compile`, with correct 0-based column handling.
 * **Smarter TAB on blank lines.** Jumps to the previous line's indentation
   first, then cycles as before (`lean4-indent-blank-line-like-previous`).
+* **Goal diffs.** In widget mode (`lean4-info-plain nil`) the goal buffer
+  highlights what the tactic at point is about to change (red) or has just
+  changed (green), like VS Code (`lean4-info-show-diffs`).
+* **Goal filters.** `M-x lean4-info-toggle-filter` hides instances, types,
+  `let` values or inaccessible hypotheses. `let` values are shown again in
+  widget mode (they were silently dropped).
+* **Go to definition from goals.** `M-.` (or evil's `gd`) on any subterm in
+  the goal buffer jumps to its definition; `lean4-info-goto-type-definition`
+  jumps to its type.
+* **Proof check marks.** A ✓ in the fringe marks each declaration whose
+  proof is complete (`lean4-show-goals-accomplished`).
+* **Stale imports.** When a dependency changes, a header line offers to
+  rebuild the file's imports (or set `lean4-stale-imports-action` to
+  `restart` to do it automatically).
 * **Default key bindings** under `C-c C-...` (see below).
 * **Fixes:** no longer clobbers Flymake's global auto-start setting;
   compatible with Emacs 31's jsonrpc; robust "Try this" code-action
@@ -145,6 +159,9 @@ make integration  # end-to-end tests against a real `lake serve` (needs elan)
 make checkdoc     # docstring conventions
 make lint         # package-lint (advisory)
 ```
+
+To run the suite against other dependency versions (say, the newest
+Eglot), point `LEAN4_TEST_DEPS_DIR` at another `package-user-dir`.
 
 The integration tests create a throwaway Lake project using the `lean` on
 your `PATH` (override with `LEAN4_TEST_TOOLCHAIN`).

@@ -50,6 +50,7 @@
 (require 'lean4-syntax)
 (require 'lean4-info)
 (require 'lean4-fringe)
+(require 'lean4-markers)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -343,42 +344,51 @@ Invokes `lean4-mode-hook'."
 ;;;###autoload
 (modify-coding-system-alist 'file "\\.lean\\'" 'utf-8)
 
-;; Compatibility fix: Eglot 1.17+ stores flymake diagnostic text as a
-;; list (SOURCE CODE MESSAGE), but flymake expects a string.
-;; Without this, `flymake-show-buffer-diagnostics' and the
-;; eglot-flymake-backend fail with `wrong-type-argument stringp'.
-;; Additionally, Lean 4 diagnostic messages are often multi-line, but
-;; `flymake-show-buffer-diagnostics' uses `tabulated-list-mode' which
-;; only displays the first line of multi-line strings.  Replace
-;; newlines with spaces so the full message is visible on one line.
-;; The full original message is preserved in the DATA alist so that
-;; eldoc can display it untruncated (see `lean4--flymake-diagnostics-eldoc').
+;; Lean diagnostics are often multi-line, but the Flymake diagnostics
+;; buffer (`flymake-show-buffer-diagnostics') is a `tabulated-list-mode'
+;; buffer that only shows the first line of a message.  For Lean
+;; diagnostics we flatten newlines to spaces there, and keep the full
+;; message in the diagnostic's DATA under `lean4-full-message' for eldoc
+;; (see `lean4--flymake-diagnostics-eldoc').
+;;
+;; Eglot 1.17+ passes the text as a list (ORIGIN CODE MESSAGE).  Flymake
+;; 1.4+ understands that form and shows ORIGIN and CODE separately, so
+;; we keep it and only flatten MESSAGE.  Older Flymake needs a string.
+
+(defconst lean4--flymake-structured-text-p
+  (and (fboundp 'cl-struct-slot-info)
+       (assq 'message (ignore-errors (cl-struct-slot-info 'flymake--diag)))
+       t)
+  "Non-nil if Flymake accepts diagnostic text as (ORIGIN CODE MESSAGE).")
+
+(defun lean4--flymake-lean-locus-p (locus)
+  "Return non-nil if Flymake LOCUS (a buffer or file name) is Lean source."
+  (if (bufferp locus)
+      (and (buffer-live-p locus)
+           (provided-mode-derived-p (buffer-local-value 'major-mode locus)
+                                    'lean4-mode))
+    (and (stringp locus) (string-suffix-p ".lean" locus))))
+
 (defun lean4--flymake-diag-compat (args)
-  "Ensure the TEXT in ARGS for `flymake-make-diagnostic' is a single line.
-If TEXT is a list (SOURCE CODE MESSAGE) as used by Eglot 1.17+, extract
-the MESSAGE element.  Replace newlines with spaces so the complete message
-is visible in `flymake-show-buffer-diagnostics', which uses
-`tabulated-list-mode' and only shows the first line of multi-line text.
-The original multi-line message is stored in the diagnostic DATA alist
-under the key `lean4-full-message' for use by eldoc functions."
-  (let* ((text (nth 4 args))
-         (full-message
-          (cond
-           ((consp text) (or (nth 2 text) ""))
-           ((stringp text) text)
-           (t ""))))
-    ;; Flatten newlines for display in the tabulated-list diagnostics buffer.
-    (setcar (nthcdr 4 args)
-            (replace-regexp-in-string "\n" " " full-message))
-    ;; Store the original multi-line message in the DATA alist so that
-    ;; eldoc functions in the diagnostics buffer can display the full text.
-    ;; ARGS has the form (LOCUS BEG END TYPE TEXT &optional DATA OVERLAY-PROPERTIES).
-    ;; `(nthcdr 5 args)' is nil when DATA was not supplied (fewer than 6 elements).
-    ;; Eglot always supplies DATA as an alist; the `listp' guard is defensive for
-    ;; other backends that might supply a non-alist atom for DATA.  Note that `nil'
-    ;; is a valid list in Emacs Lisp, so a nil DATA is treated as an empty list.
-    (let ((data-cell (nthcdr 5 args)))
-      (when data-cell                   ; DATA was supplied (args has ≥ 6 elements)
+  "Adjust ARGS of `flymake-make-diagnostic' for Lean diagnostics.
+ARGS is (LOCUS BEG END TYPE TEXT &optional DATA OVERLAY-PROPERTIES).
+For Lean loci, flatten newlines in the message so the diagnostics
+buffer shows all of it, convert a list TEXT to a string when Flymake
+is too old to understand lists, and record the original message in
+DATA under `lean4-full-message'.  Other modes' diagnostics are
+returned unchanged."
+  (when (lean4--flymake-lean-locus-p (car args))
+    (let* ((text (nth 4 args))
+           (full-message (cond ((consp text) (or (nth 2 text) ""))
+                               ((stringp text) text)
+                               (t "")))
+           (flat (replace-regexp-in-string "\n" " " full-message)))
+      (setcar (nthcdr 4 args)
+              (if (and (consp text) lean4--flymake-structured-text-p)
+                  (list (nth 0 text) (nth 1 text) flat)
+                flat))
+      ;; `(nthcdr 5 args)' is nil when DATA was not supplied.
+      (when-let* ((data-cell (nthcdr 5 args)))
         (setcar data-cell
                 (cons (cons 'lean4-full-message full-message)
                       (let ((d (car data-cell)))
@@ -460,6 +470,13 @@ This is `lean4-server-command', followed by \"--\" and
 (defclass lean4-eglot-lsp-server (eglot-lsp-server) nil
   :documentation "Eglot LSP server subclass for the Lean 4 server.")
 
+(cl-defmethod eglot-client-capabilities :around ((_server lean4-eglot-lsp-server))
+  "Advertise Lean-specific client capabilities.
+`silentDiagnosticSupport' makes the server send \"goals accomplished\"
+diagnostics, which we turn into fringe marks (see `lean4-markers')."
+  (append (cl-call-next-method)
+          (list :lean (list :silentDiagnosticSupport t))))
+
 (cl-defmethod eglot-handle-notification ((server lean4-eglot-lsp-server)
                                          (_method (eql $/lean/fileProgress))
                                          &key textDocument processing)
@@ -493,7 +510,8 @@ handle nesting themselves, so we just proceed."
           (cl-remove (cons server uri) lean4--diagnostics-pending :test #'equal))
     (lean4-with-uri-buffers server uri
       (lean4-info-buffer-refresh)
-      (flymake-start))))
+      (flymake-start)
+      (lean4-markers-update))))
 
 (defun lean4--schedule-diagnostics (server uri)
   "Schedule a diagnostics refresh for URI on SERVER, unless one is pending."
@@ -502,10 +520,21 @@ handle nesting themselves, so we just proceed."
       (push key lean4--diagnostics-pending)
       (run-with-timer 0.05 nil #'lean4--handle-diagnostics server uri))))
 
-(cl-defmethod eglot-handle-notification :after ((server lean4-eglot-lsp-server)
-                                                (_method (eql textDocument/publishDiagnostics))
-                                                &key uri &allow-other-keys)
-  "Handle notification textDocument/publishDiagnostics."
+(cl-defmethod eglot-handle-notification :around ((server lean4-eglot-lsp-server)
+                                                 (method (eql textDocument/publishDiagnostics))
+                                                 &rest args
+                                                 &key uri diagnostics &allow-other-keys)
+  "Handle notification textDocument/publishDiagnostics from SERVER.
+Silent diagnostics (\"goals accomplished\") are kept out of Flymake and
+recorded for the fringe marks, together with stale-imports reports;
+then a refresh of Flymake, the info buffer and the marks is scheduled.
+METHOD, URI, DIAGNOSTICS and the other ARGS are the notification's."
+  (pcase-let ((`(,shown ,accomplished ,stale)
+               (lean4-markers-split-diagnostics diagnostics)))
+    (lean4-with-uri-buffers server uri
+      (lean4-markers-record accomplished stale))
+    (apply #'cl-call-next-method server method
+           (plist-put (copy-sequence args) :diagnostics shown)))
   (lean4--schedule-diagnostics server uri))
 
 (cl-defmethod eglot-register-capability ((_server lean4-eglot-lsp-server)

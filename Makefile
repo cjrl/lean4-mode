@@ -20,12 +20,14 @@ compile: deps
 	  -f batch-byte-compile $(SRCS)
 
 ## Fast unit tests (no Lean toolchain needed).
-unit: deps
+## Tests run from source: .elc files compiled against other dependency
+## versions (e.g. a different Flymake) would misbehave.
+unit: deps clean
 	$(BATCH) -l $(UNIT) -f ert-run-tests-batch-and-exit
 
 ## End-to-end tests against a real `lake serve'.  Skipped if `lake' is
 ## not on PATH.  Set LEAN4_TEST_TOOLCHAIN to pin a toolchain.
-integration: deps
+integration: deps clean
 	$(BATCH) -l $(INTEG) -f ert-run-tests-batch-and-exit
 
 test: unit integration
