@@ -70,7 +70,7 @@ Also choose settings used for the *Lean Goal* buffer."
       ;; M-. (and evil's gd) on a goal subterm jumps to its definition.
       (add-hook 'xref-backend-functions #'lean4-info-xref-backend nil t)
       ;; How to type the symbols in the goals.
-      (add-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function 90 t)
+      (add-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function 100 t)
       (when (eq lean4-input-method 'quail)
         (require 'lean4-input)
         (set-input-method "Lean"))

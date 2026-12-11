@@ -41,9 +41,12 @@ What this fork adds
   point inside, and you can add your own (`lean4-abbrev-user-abbreviations`,
   `$CURSOR` marks point). There is no input method involved, so it works
   with evil, key-chord and company; `\al…` completions with their
-  symbols come through `completion-at-point`. `C-c C-k` shows how to type
-  the symbol at point. Set `lean4-input-method` to `quail` for the old
-  input method.
+  symbols come through `completion-at-point`. Abbreviations also work in
+  minibuffer prompts and isearch (including evil's `/`) started from Lean
+  buffers (`lean4-abbrev-elsewhere`), and eldoc (so also eldoc-box) shows
+  how to type the symbol at point, e.g. `∀  \forall \all`; `C-c C-k`
+  shows it too. Set `lean4-input-method` to `quail` for the old input
+  method.
 * **Evil friendly.** Leaving insert state finishes a pending abbreviation;
   `gd` works in the goal buffer; and `=` no longer reshuffles code (Lean
   has no canonical indentation, so region indentation only cleans blank

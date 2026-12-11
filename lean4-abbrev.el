@@ -369,7 +369,7 @@ FINISH is non-nil.  For pairs, \"$CURSOR\" is dropped."
 (defvar isearch-success)
 
 (defun lean4-abbrev--lean-context-p (&optional buffer)
-  "Return non-nil if abbreviations apply to prompts and searches from BUFFER."
+  "Return non-nil if abbreviations apply to input started from BUFFER."
   (pcase lean4-abbrev-elsewhere
     ('t t)
     ('nil nil)
@@ -531,8 +531,8 @@ See the commentary of lean4-abbrev.el for the rules."
         (add-hook 'evil-insert-state-exit-hook #'lean4-abbrev-finish nil t)
         (add-hook 'completion-at-point-functions #'lean4-abbrev-completion-at-point -50 t)
         (unless (minibufferp)
-          ;; After the server's hover, which eglot adds later.
-          (add-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function 90 t)))
+          ;; Depth 100: after Eglot's functions, which it appends (depth 90).
+          (add-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function 100 t)))
     (lean4-abbrev-finish)
     (remove-hook 'post-self-insert-hook #'lean4-abbrev--post-self-insert t)
     (remove-hook 'post-command-hook #'lean4-abbrev--post-command t)

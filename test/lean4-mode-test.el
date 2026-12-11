@@ -1034,7 +1034,12 @@ no language server is started."
 
 (ert-deftest lean4-test-typing-hint-registered ()
   (lean4-test-typing
-    (should (memq #'lean4-abbrev-eldoc-function eldoc-documentation-functions)))
+    (should (memq #'lean4-abbrev-eldoc-function eldoc-documentation-functions))
+    ;; Eglot appends its hover function (depth 90) after the mode is on;
+    ;; the hint must still come after it.
+    (add-hook 'eldoc-documentation-functions #'eglot-hover-eldoc-function t t)
+    (let ((fns (remq t eldoc-documentation-functions)))
+      (should (eq (car (last fns)) #'lean4-abbrev-eldoc-function))))
   (let ((name " *lean4-test-goal-hint*"))
     (unwind-protect
         (progn (lean4-ensure-info-buffer name)
