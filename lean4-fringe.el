@@ -75,15 +75,19 @@
   (mapc #'delete-overlay lean4-fringe--overlays)
   (setq lean4-fringe--overlays nil)
   (when lean4-show-file-progress
-    (seq-doseq (item lean4-fringe-data)
-      (let* ((reg (eglot-range-region (cl-getf item :range)))
-             (ov (make-overlay (car reg) (cdr reg))))
-        (push ov lean4-fringe--overlays)
-        (overlay-put ov 'face 'lean4-fringe-face)
-        (overlay-put ov 'line-prefix
-                     (propertize " " 'display
-                                 `(left-fringe lean4-fringe-fringe-bitmap ,(lean4-fringe-fringe-face item))))
-        (overlay-put ov 'help-echo (format "processing..."))))))
+    (cl-loop
+     for item across (vconcat lean4-fringe-data)
+     for reg in (lean4-lsp-ranges-to-regions
+                 (mapcar (lambda (item) (cl-getf item :range))
+                         (append lean4-fringe-data nil)))
+     do
+     (let* ((ov (make-overlay (car reg) (cdr reg))))
+       (push ov lean4-fringe--overlays)
+       (overlay-put ov 'face 'lean4-fringe-face)
+       (overlay-put ov 'line-prefix
+                    (propertize " " 'display
+                                `(left-fringe lean4-fringe-fringe-bitmap ,(lean4-fringe-fringe-face item))))
+       (overlay-put ov 'help-echo (format "processing..."))))))
 
 (defvar-local lean4-fringe-delay-timer nil)
 
@@ -91,8 +95,9 @@
   "Record PROCESSING ranges for URI on SERVER and redraw them shortly."
   (lean4-with-uri-buffers server uri
     (setq lean4-fringe-data processing)
-    (unless (and lean4-fringe-delay-timer
-                 (memq lean4-fringe-delay-timer timer-list))
+    ;; The callback clears the timer, so a non-nil value means one is
+    ;; pending (no need to scan `timer-list' on every notification).
+    (unless lean4-fringe-delay-timer
       (setq lean4-fringe-delay-timer
             (run-at-time 0.3 nil
                          (lambda (buf)

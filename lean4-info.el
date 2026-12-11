@@ -194,6 +194,12 @@ HEAD keeps the elements before it; TAIL gets the rest."
            (setcdr ,previous nil)
          (setq ,head nil)))))
 
+(defvar-local lean4-info--render-key nil
+  "What the info buffer currently displays, to skip identical redraws.")
+
+(defvar-local lean4-info--render-tick nil
+  "`buffer-modified-tick' of the info buffer after the last redraw.")
+
 (defun lean4-info-buffer-redisplay ()
   "Redraw the info buffer from the last goals and diagnostics."
   (let ((inhibit-message t)
@@ -213,34 +219,42 @@ HEAD keeps the elements before it; TAIL gets the rest."
         (lean4-info--split errors-here errors-below
                            (lambda (e) (<= (lean4-info--diagnostic-start e) line)))
         (with-current-buffer lean4-info-buffer-name
-          (erase-buffer)
-          (magit-insert-section (magit-section 'root)
-            (when goals
-              (magit-insert-section (magit-section 'goals)
-                (magit-insert-heading "Goals:")
-                (magit-insert-section-body
-                  (if (> (length goals) 0)
-                      (seq-doseq (g goals)
-                        (magit-insert-section (magit-section)
-                          (insert (lean4-info--fontify-string g) "\n\n")))
-                    (insert "goals accomplished\n\n")))))
-            (when term-goal
-              (magit-insert-section (magit-section 'term-goal)
-                (magit-insert-heading "Expected type:")
-                (magit-insert-section-body
-                  (insert (lean4-info--fontify-string term-goal) "\n\n"))))
-            (lean4-mk-message-section 'errors-here "Messages here:" errors-here)
-            (lean4-mk-message-section 'errors-below "Messages below:" errors-below)
-            (lean4-mk-message-section 'errors-above "Messages above:" errors-above)
-            (when lean4-highlight-inaccessible-names
-              (goto-char 1)
-              (save-match-data
-                (while (re-search-forward "\\(\\sw+\\)✝\\([¹²³⁴-⁹⁰]*\\)" nil t)
-                  (replace-match
-                   (propertize (concat (match-string-no-properties 1)
-                                       (match-string-no-properties 2))
-                               'font-lock-face 'font-lock-comment-face)
-                   'fixedcase 'literal))))))))))
+          (let ((render-key (list goals term-goal errors-here errors-below errors-above
+                                  lean4-highlight-inaccessible-names)))
+            ;; Rebuilding an unchanged display costs time, flickers, and
+            ;; loses the user's folded sections and scroll position.
+            (unless (and (equal-including-properties render-key lean4-info--render-key)
+			 (eq (buffer-modified-tick) lean4-info--render-tick))
+              (erase-buffer)
+              (magit-insert-section (magit-section 'root)
+				    (when goals
+				      (magit-insert-section (magit-section 'goals)
+							    (magit-insert-heading "Goals:")
+							    (magit-insert-section-body
+							     (if (> (length goals) 0)
+								 (seq-doseq (g goals)
+								   (magit-insert-section (magit-section)
+											 (insert (lean4-info--fontify-string g) "\n\n")))
+							       (insert "goals accomplished\n\n")))))
+				    (when term-goal
+				      (magit-insert-section (magit-section 'term-goal)
+							    (magit-insert-heading "Expected type:")
+							    (magit-insert-section-body
+							     (insert (lean4-info--fontify-string term-goal) "\n\n"))))
+				    (lean4-mk-message-section 'errors-here "Messages here:" errors-here)
+				    (lean4-mk-message-section 'errors-below "Messages below:" errors-below)
+				    (lean4-mk-message-section 'errors-above "Messages above:" errors-above)
+				    (when lean4-highlight-inaccessible-names
+				      (goto-char 1)
+				      (save-match-data
+					(while (re-search-forward "\\(\\sw+\\)✝\\([¹²³⁴-⁹⁰]*\\)" nil t)
+					  (replace-match
+					   (propertize (concat (match-string-no-properties 1)
+							       (match-string-no-properties 2))
+						       'font-lock-face 'font-lock-comment-face)
+					   'fixedcase 'literal)))))
+              (setq lean4-info--render-key render-key
+                    lean4-info--render-tick (buffer-modified-tick)))))))))
 
 (defcustom lean4-info-plain t
   "If t, then use plain text for info buffer.

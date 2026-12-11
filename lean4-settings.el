@@ -61,8 +61,16 @@ right mode when visiting a file.  If elan has a default Lean version, Lean files
 outside a project will default to that mode."
   :type 'boolean)
 
-(defcustom lean4-idle-delay 0.3
-  "Interval for `lean4-idle-hook` functions."
+(defcustom lean4-idle-delay 0.15
+  "Seconds of idle time before the goal display follows point.
+This is also the interval for `lean4-idle-hook' functions."
+  :type 'number)
+
+(defcustom lean4-send-changes-delay 0.1
+  "Seconds of idle time before edits are sent to the Lean server.
+This sets `eglot-send-changes-idle-time' (default 0.5) in Lean buffers.
+Lean starts re-elaborating only once it has the edit, so a short delay
+gets diagnostics and goals back sooner."
   :type 'number)
 
 (defcustom lean4-enable-file-watchers nil

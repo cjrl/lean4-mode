@@ -1047,6 +1047,123 @@ no language server is started."
                  (should (memq #'lean4-abbrev-eldoc-function eldoc-documentation-functions))))
       (kill-buffer name))))
 
+;;;; Performance-related behavior
+
+(ert-deftest lean4-test-lsp-ranges-to-regions-matches-eglot ()
+  (with-temp-buffer
+    (dotimes (i 50) (insert (format "line %d with some text ∀ x\n" i)))
+    (let ((ranges (list (list :start '(:line 3 :character 2) :end '(:line 3 :character 9))
+                        (list :start '(:line 40 :character 0) :end '(:line 45 :character 5))
+                        (list :start '(:line 0 :character 0) :end '(:line 1 :character 0))
+                        (list :start '(:line 10 :character 100) :end '(:line 10 :character 200)))))
+      (should (equal (lean4-lsp-ranges-to-regions ranges)
+                     (mapcar #'eglot-range-region ranges)))
+      (should (equal (lean4-lsp-ranges-to-regions (vconcat ranges))
+                     (mapcar #'eglot-range-region ranges))))))
+
+(ert-deftest lean4-test-incremental-diagnostics-accumulate ()
+  (with-temp-buffer
+    (let ((d1 (lean4-test-diag 1 "error one"))
+          (d2 (lean4-test-diag 5 "error two"))
+          (done (lean4-test-diag 0 "Goals accomplished!" :isSilent t :leanTags [2]))
+          (stale (lean4-test-diag 0 "Imports are out of date and should be rebuilt; ..." :severity 3)))
+      ;; A full report, then increments for the same version.
+      (should (equal (lean4-markers-accumulate (vector d1) nil 3) (vector d1)))
+      (should (equal (lean4-markers-accumulate (vector done d2) t 3) (vector d1 d2)))
+      (should (equal (length lean4-markers--accomplished) 1))
+      ;; A late increment for an older version is ignored.
+      (should (equal (lean4-markers-accumulate (vector stale) t 2) (vector d1 d2)))
+      (should-not lean4-markers--stale)
+      (lean4-markers-accumulate (vector stale) t 3)
+      (should lean4-markers--stale)
+      ;; A full report replaces everything.
+      (should (equal (lean4-markers-accumulate (vector d2) nil 4) (vector d2)))
+      (should-not lean4-markers--accomplished)
+      (should-not lean4-markers--stale))))
+
+(ert-deftest lean4-test-marks-not-redrawn-when-unchanged ()
+  (with-temp-buffer
+    (insert "a\nb\nc\n")
+    (let ((lean4-show-goals-accomplished t)
+          (ranges (list (plist-get (lean4-test-diag 1 "") :range))))
+      (lean4-markers-record ranges nil)
+      (lean4-markers-update-goals-accomplished)
+      (let ((ov (car lean4-markers--overlays)))
+        (lean4-markers-record (copy-tree ranges) nil)
+        (lean4-markers-update-goals-accomplished)
+        ;; Same overlay object: nothing was redrawn.
+        (should (eq ov (car lean4-markers--overlays)))
+        (should (overlay-buffer ov))))))
+
+(ert-deftest lean4-test-idle-refresh-only-when-point-moves ()
+  (lean4-test-with-buffer "theorem t : True := by\n  trivial\n"
+    (let ((refreshes 0)
+          (lean4--idle-buffer nil) (lean4--idle-tick nil) (lean4--idle-point nil))
+      (cl-letf (((symbol-function 'lean4-info-buffer-refresh) (lambda () (cl-incf refreshes))))
+        (lean4--idle-function)            ; new buffer: refresh
+        (lean4--idle-function)            ; nothing changed: no refresh
+        (lean4--idle-function)
+        (should (= refreshes 1))
+        (goto-char (point-min))
+        (lean4--idle-function)            ; point moved: refresh
+        (should (= refreshes 2))
+        (lean4--idle-invalidate)          ; e.g. window layout changed
+        (lean4--idle-function)
+        (should (= refreshes 3))))))
+
+(ert-deftest lean4-test-info-redisplay-skips-identical-content ()
+  (let ((name lean4-info-buffer-name))
+    (unwind-protect
+        (lean4-test-with-buffer "theorem t : True := by\n  trivial\n"
+          (lean4-ensure-info-buffer name)
+          (cl-letf (((symbol-function 'lean4-info-buffer-active) (lambda (_) t))
+                    ((symbol-function 'flymake-diagnostics) (lambda (&rest _) nil)))
+            (let ((lean4-info--goals ["⊢ True"]) (lean4-info--term-goal nil))
+              (lean4-info-buffer-redisplay)
+              (let ((tick (with-current-buffer name (buffer-modified-tick))))
+                (lean4-info-buffer-redisplay)
+                (should (= tick (with-current-buffer name (buffer-modified-tick)))))
+              ;; New content is drawn.
+              (let ((lean4-info--goals ["⊢ False"]))
+                (lean4-info-buffer-redisplay)
+                (should (string-match-p "False" (with-current-buffer name (buffer-string)))))
+              ;; So is the same content after the buffer was changed by someone else.
+              (with-current-buffer name (let ((inhibit-read-only t)) (erase-buffer)))
+              (let ((lean4-info--goals ["⊢ False"]))
+                (lean4-info-buffer-redisplay)
+                (should (string-match-p "False" (with-current-buffer name (buffer-string))))))))
+      (when (get-buffer name) (kill-buffer name)))))
+
+(ert-deftest lean4-test-uri-buffers-cached-and-revalidated ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "A.lean")
+    (let* ((file (expand-file-name "A.lean" dir))
+           (uri (eglot-path-to-uri file))
+           (buf (find-file-noselect file))
+           (slow 0))
+      (unwind-protect
+          (cl-letf (((symbol-function 'eglot--managed-buffers) (lambda (_) (list buf))))
+            (advice-add 'lean4--uri-buffers-uncached :before (lambda (&rest _) (cl-incf slow))
+                        '((name . count)))
+            (unwind-protect
+                (progn
+                  (clrhash lean4--uri-buffer-cache)
+                  (should (equal (lean4-uri-buffers 'srv uri) (list buf)))
+                  (should (equal (lean4-uri-buffers 'srv uri) (list buf)))
+                  (should (= slow 1))
+                  ;; A killed buffer is not returned from the cache.
+                  (kill-buffer buf)
+                  (should-not (lean4-uri-buffers 'srv uri)))
+              (advice-remove 'lean4--uri-buffers-uncached 'count)))
+        (when (buffer-live-p buf) (kill-buffer buf))))))
+
+(ert-deftest lean4-test-send-changes-delay-is-buffer-local ()
+  (let ((lean4-send-changes-delay 0.1))
+    (lean4-test-with-buffer "x"
+      (should (local-variable-p 'eglot-send-changes-idle-time))
+      (should (= eglot-send-changes-idle-time 0.1)))
+    (should (= (default-value 'eglot-send-changes-idle-time) 0.5))))
+
 ;;;; Region indentation (evil's = operator)
 
 (ert-deftest lean4-test-indent-region-keeps-code ()

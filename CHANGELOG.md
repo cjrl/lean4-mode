@@ -7,6 +7,42 @@ This fork is based on [ghseeli/lean4-mode](https://github.com/ghseeli/lean4-mode
 at commit `1d83698`, itself the Eglot port of `lean4-mode`
 (bustercopley → ultronozm → ghseeli).
 
+## [1.4.0] - 2026-12-11
+
+Measured with `make bench` on a 1565-line Mathlib file
+(`MeasureTheory/Measure/MeasureSpace.lean`, Eglot 1.18): time spent
+handling server notifications while it elaborates went from 597 ms to
+about 45 ms, and the JSON the server sends from 7.8 MB to 3.4 MB (5.0 to
+1.6 MB per edit).
+
+### Changed (affects existing setups)
+- Edits are sent to the server after 0.1 s of idle time instead of
+  Eglot's 0.5 s (`lean4-send-changes-delay`, buffer-local), so Lean starts
+  re-elaborating sooner.
+- The goal display follows point after 0.15 s instead of 0.3 s
+  (`lean4-idle-delay`).
+
+### Performance
+- Advertise `lean.incrementalDiagnosticSupport`: while a file elaborates
+  the server sends only new diagnostics instead of the whole growing set
+  (which includes every "goals accomplished" message) each time. Reports
+  are merged per document version; a late increment for an older version
+  is ignored.
+- Progress notifications find their buffer through a cache instead of
+  comparing file names (`file-equal-p`) for every message: 491 ms → 10 ms.
+- The goal display is refreshed on idle only when point or the buffer
+  changed, not every idle period (43 → 1 requests over 3 s idle).
+- The goal buffer is not rebuilt when its contents would be identical,
+  which also keeps folded sections and scroll position.
+- Proof check marks are redrawn only when they change, and all line
+  positions are found in one pass through the buffer (79 → 6 ms).
+- Progress bars convert all their ranges in one pass
+  (`lean4-lsp-ranges-to-regions`): 17.5 → 3 ms.
+
+### Added
+- `make bench FILE=...` reports server traffic, time in each handler,
+  and the cost of idling and editing on a real file.
+
 ## [1.3.0] - 2026-12-11
 
 ### Changed (affects existing setups)
@@ -127,5 +163,6 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 - The package now declares the Eglot ≥ 1.17 dependency it already
   relied on.
 
-[1.3.0]: https://github.com/cjrl/lean4-mode/compare/f6c34f7...main
+[1.4.0]: https://github.com/cjrl/lean4-mode/compare/402f1d9...main
+[1.3.0]: https://github.com/cjrl/lean4-mode/compare/f6c34f7...402f1d9
 [1.2.0]: https://github.com/cjrl/lean4-mode/compare/1d83698...f6c34f7

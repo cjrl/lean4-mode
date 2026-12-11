@@ -10,7 +10,7 @@
 ;; Maintainer: Sebastian Ullrich <sebasti@nullri.ch>
 ;; Created: Jan 09, 2014
 ;; Keywords: languages
-;; Version: 1.3.0
+;; Version: 1.4.0
 ;; Package-Requires: ((emacs "29.1") (eglot "1.17") (magit-section "2.90.1"))
 ;; URL: https://github.com/leanprover/lean4-mode
 ;; SPDX-License-Identifier: Apache-2.0
@@ -165,6 +165,8 @@ run only once for each time Emacs becomes idle.")
 (defvar lean4--idle-timer nil)
 (defvar lean4--idle-buffer nil)
 (defvar lean4--idle-tick nil)
+(defvar lean4--idle-point nil
+  "Point when the info buffer was last refreshed from the idle timer.")
 
 (defun lean4--idle-invalidate ()
   "Cause lean4--idle-function to run the next time it can."
@@ -174,15 +176,18 @@ run only once for each time Emacs becomes idle.")
   "Run `lean4-idle-hook' (unless it's already been run)."
   (when (eq major-mode 'lean4-mode)
     (let ((old-buffer lean4--idle-buffer)
-          (old-tick lean4--idle-tick))
+          (old-tick lean4--idle-tick)
+          (old-point lean4--idle-point))
       (setq lean4--idle-buffer (current-buffer))
       (setq lean4--idle-tick (buffer-modified-tick))
-      ;; If the user has switched buffer or the buffer is not modified,
-      ;; refresh the info buffer now. Otherwise (if the buffer is modified),
-      ;; do nothing: we will refresh the info buffer later, from Eglot's
-      ;; internal `eglot--document-changed-hook'.
+      (setq lean4--idle-point (point))
+      ;; Refresh the info buffer when the user has switched buffer, or
+      ;; moved point in an unmodified buffer.  If the buffer was modified,
+      ;; do nothing: the server's next diagnostics refresh it.  If nothing
+      ;; changed, there is nothing new to ask the server about.
       (when (or (not (eq lean4--idle-buffer old-buffer))
-                (eq lean4--idle-tick old-tick))
+                (and (eq lean4--idle-tick old-tick)
+                     (not (eq lean4--idle-point old-point))))
         (lean4-info-buffer-refresh)
         ;; Run the lean4-idle-hook
         (run-hooks 'lean4-idle-hook)))))
@@ -316,6 +321,7 @@ Invokes `lean4-mode-hook'."
              (lean4-abbrev-global-mode 1))
     ('quail (require 'lean4-input)
             (set-input-method "Lean")))
+  (setq-local eglot-send-changes-idle-time lean4-send-changes-delay)
   (setq-local indent-line-function 'lean4-indent-line)
   (setq-local indent-region-function #'lean4-indent-region)
   ;; Inhibit flymake from starting automatically. Since diagnostics
@@ -500,9 +506,12 @@ This is `lean4-server-command', followed by \"--\" and
 (cl-defmethod eglot-client-capabilities :around ((_server lean4-eglot-lsp-server))
   "Advertise Lean-specific client capabilities.
 `silentDiagnosticSupport' makes the server send \"goals accomplished\"
-diagnostics, which we turn into fringe marks (see `lean4-markers')."
+diagnostics, which we turn into fringe marks (see `lean4-markers').
+`incrementalDiagnosticSupport' makes it send only new diagnostics while
+a file elaborates, instead of the whole (growing) set every time."
   (append (cl-call-next-method)
-          (list :lean (list :silentDiagnosticSupport t))))
+          (list :lean (list :silentDiagnosticSupport t
+                            :incrementalDiagnosticSupport t))))
 
 (cl-defmethod eglot-handle-notification ((server lean4-eglot-lsp-server)
                                          (_method (eql $/lean/fileProgress))
@@ -550,16 +559,24 @@ handle nesting themselves, so we just proceed."
 (cl-defmethod eglot-handle-notification :around ((server lean4-eglot-lsp-server)
                                                  (method (eql textDocument/publishDiagnostics))
                                                  &rest args
-                                                 &key uri diagnostics &allow-other-keys)
+                                                 &key uri diagnostics version isIncremental
+                                                 &allow-other-keys)
   "Handle notification textDocument/publishDiagnostics from SERVER.
-Silent diagnostics (\"goals accomplished\") are kept out of Flymake and
-recorded for the fringe marks, together with stale-imports reports;
-then a refresh of Flymake, the info buffer and the marks is scheduled.
-METHOD, URI, DIAGNOSTICS and the other ARGS are the notification's."
-  (pcase-let ((`(,shown ,accomplished ,stale)
-               (lean4-markers-split-diagnostics diagnostics)))
-    (lean4-with-uri-buffers server uri
-      (lean4-markers-record accomplished stale))
+Incremental reports (ISINCREMENTAL) are merged with the previous ones
+of the same document VERSION.  Silent diagnostics (\"goals
+accomplished\") are kept out of Flymake and recorded for the fringe
+marks, together with stale-imports reports.  Eglot then gets the full
+set of visible diagnostics, and a refresh of Flymake, the info buffer
+and the marks is scheduled.  METHOD, URI, DIAGNOSTICS and the other
+ARGS are the notification's."
+  (let* ((incremental (eq isIncremental t))
+         (buffers (lean4-uri-buffers server uri))
+         (shown nil))
+    (if buffers
+        (dolist (buf buffers)
+          (with-current-buffer buf
+            (setq shown (lean4-markers-accumulate diagnostics incremental version))))
+      (setq shown (car (lean4-markers-split-diagnostics diagnostics))))
     (apply #'cl-call-next-method server method
            (plist-put (copy-sequence args) :diagnostics shown)))
   (lean4--schedule-diagnostics server uri))

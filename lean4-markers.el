@@ -92,7 +92,8 @@ the diagnostic itself."
 
 (defun lean4-markers--tagged-p (diagnostic tag)
   "Return non-nil if the LSP DIAGNOSTIC carries the Lean TAG."
-  (seq-contains-p (plist-get diagnostic :leanTags) tag))
+  (when-let* ((tags (plist-get diagnostic :leanTags)))
+    (cl-find tag tags)))
 
 (defun lean4-markers--silent-p (diagnostic)
   "Return non-nil if DIAGNOSTIC is a silent (not-for-display) diagnostic."
@@ -110,13 +111,13 @@ Return (SHOWN ACCOMPLISHED STALE): the diagnostics to give to
 Flymake (as a vector), the ranges of \"goals accomplished\"
 diagnostics, and whether any diagnostic reports stale imports."
   (let (shown accomplished stale)
-    (seq-doseq (d diagnostics)
-      (when (lean4-markers--tagged-p d lean4-markers--tag-goals-accomplished)
-        (push (plist-get d :range) accomplished))
-      (when (lean4-markers--stale-imports-p d)
-        (setq stale t))
-      (unless (lean4-markers--silent-p d)
-        (push d shown)))
+    (cl-loop for d across diagnostics do
+             (if (eq (plist-get d :isSilent) t)
+                 (when (lean4-markers--tagged-p d lean4-markers--tag-goals-accomplished)
+                   (push (plist-get d :range) accomplished))
+               (when (lean4-markers--stale-imports-p d)
+                 (setq stale t))
+               (push d shown)))
     (list (vconcat (nreverse shown)) (nreverse accomplished) stale)))
 
 ;;;; Per-buffer state
@@ -127,6 +128,9 @@ diagnostics, and whether any diagnostic reports stale imports."
 (defvar-local lean4-markers--overlays nil
   "Overlays currently drawing goals-accomplished marks.")
 
+(defvar-local lean4-markers--drawn nil
+  "The ranges the current marks were drawn from, or `none'.")
+
 (defvar-local lean4-markers--stale nil
   "Non-nil if the server last reported this file's imports as stale.")
 
@@ -136,34 +140,77 @@ diagnostics, and whether any diagnostic reports stale imports."
 (defvar-local lean4-markers--saved-header-line nil
   "The `header-line-format' to restore once imports are up to date.")
 
+(defvar-local lean4-markers--shown []
+  "Visible LSP diagnostics of the current document version.")
+
+(defvar-local lean4-markers--version nil
+  "Document version the accumulated diagnostics belong to.")
+
 (defun lean4-markers-record (accomplished stale)
   "Record ACCOMPLISHED ranges and the STALE flag for the current buffer."
   (setq lean4-markers--accomplished accomplished
         lean4-markers--stale stale))
 
+(defun lean4-markers-accumulate (diagnostics incremental version)
+  "Merge a diagnostics report into the current buffer's state.
+DIAGNOSTICS is the report's vector; if INCREMENTAL, it is to be
+appended to the previous report of the same document VERSION (the
+server sends only new diagnostics when the client advertises
+`incrementalDiagnosticSupport'), otherwise it replaces it.  An
+incremental report for another version is stale and ignored.
+Return the vector of all visible diagnostics, for Flymake."
+  (pcase-let ((`(,shown ,accomplished ,stale) (lean4-markers-split-diagnostics diagnostics)))
+    (cond
+     ((not incremental)
+      (setq lean4-markers--shown shown
+            lean4-markers--accomplished accomplished
+            lean4-markers--stale stale
+            lean4-markers--version version))
+     ((equal version lean4-markers--version)
+      (setq lean4-markers--shown (vconcat lean4-markers--shown shown)
+            lean4-markers--accomplished (append lean4-markers--accomplished accomplished)
+            lean4-markers--stale (or lean4-markers--stale stale))))
+    lean4-markers--shown))
+
 ;;;; Goals accomplished
 
+(defun lean4-markers--mark-line-starts (lines)
+  "Return the positions of the beginnings of the 0-based LINES.
+LINES must be sorted; the buffer is walked once."
+  (let ((current 0) positions)
+    (save-excursion
+      (goto-char (point-min))
+      (dolist (line lines)
+        ;; `forward-line' returns how many lines it could NOT move.
+        (setq current (- line (forward-line (- line current))))
+        (push (point) positions)))
+    (nreverse positions)))
+
 (defun lean4-markers-update-goals-accomplished ()
-  "Redraw the fringe check mark of each finished proof in this buffer."
-  (mapc #'delete-overlay lean4-markers--overlays)
-  (setq lean4-markers--overlays nil)
-  (when lean4-show-goals-accomplished
-    (save-restriction
-      (widen)
-      (dolist (range lean4-markers--accomplished)
-        (let* ((line (plist-get (plist-get range :start) :line))
-               (pos (save-excursion
-                      (goto-char (point-min))
-                      (forward-line line)
-                      (point)))
-               (ov (make-overlay pos pos)))
-          (overlay-put ov 'lean4-goals-accomplished t)
-          (overlay-put ov 'before-string
-                       (propertize "✓" 'display
-                                   '(left-fringe lean4-goals-accomplished
-                                                 lean4-goals-accomplished-face)))
-          (overlay-put ov 'help-echo "Goals accomplished")
-          (push ov lean4-markers--overlays))))))
+  "Redraw the fringe check mark of each finished proof in this buffer.
+Nothing is redrawn if the marks are unchanged since the last call."
+  (let ((wanted (and lean4-show-goals-accomplished lean4-markers--accomplished)))
+    (unless (and (equal wanted lean4-markers--drawn)
+                 (or wanted (null lean4-markers--overlays)))
+      (mapc #'delete-overlay lean4-markers--overlays)
+      (setq lean4-markers--overlays nil
+            lean4-markers--drawn wanted)
+      (when wanted
+        (save-restriction
+          (widen)
+          (let ((lines (sort (delete-dups
+                              (mapcar (lambda (range) (plist-get (plist-get range :start) :line))
+                                      wanted))
+                             #'<)))
+            (dolist (pos (lean4-markers--mark-line-starts lines))
+              (let ((ov (make-overlay pos pos)))
+                (overlay-put ov 'lean4-goals-accomplished t)
+                (overlay-put ov 'before-string
+                             (propertize "✓" 'display
+                                         '(left-fringe lean4-goals-accomplished
+                                                       lean4-goals-accomplished-face)))
+                (overlay-put ov 'help-echo "Goals accomplished")
+                (push ov lean4-markers--overlays)))))))))
 
 ;;;; Stale imports
 

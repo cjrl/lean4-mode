@@ -59,20 +59,79 @@ Counts from the beginning of the line."
   "Return t if a current point is inside of comment block.  Return nil otherwise."
   (nth 4 (syntax-ppss)))
 
+(defun lean4-lsp-ranges-to-regions (ranges)
+  "Return the buffer regions (BEG . END) of the LSP RANGES, in order.
+Converting each position separately walks from the start of the
+buffer every time; here all line starts are found in one pass.
+Characters are counted as code points, which is exact for the ASCII
+and common Unicode text of Lean sources (LSP counts UTF-16 units)."
+  (let* ((lines (sort (delete-dups
+                       (mapcan (lambda (r)
+                                 (list (plist-get (plist-get r :start) :line)
+                                       (plist-get (plist-get r :end) :line)))
+                               (append ranges nil)))
+                      #'<))
+         (bols (make-hash-table :size (length lines)))
+         (current 0))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (dolist (line lines)
+          ;; `forward-line' returns how many lines it could NOT move.
+          (setq current (- line (forward-line (- line current))))
+          (puthash line (cons (point) (line-end-position)) bols))))
+    (mapcar (lambda (r)
+              (cl-flet ((pos (p)
+                          (let ((bol (gethash (plist-get p :line) bols)))
+                            (min (+ (car bol) (plist-get p :character)) (cdr bol)))))
+                (cons (pos (plist-get r :start)) (pos (plist-get r :end)))))
+            (append ranges nil))))
+
+(defvar lean4--uri-buffer-cache (make-hash-table :test #'equal :weakness 'value)
+  "Cache from document URI to (BUFFER . FILE-NAME).
+The server sends a notification for every progress update, so looking
+buffers up by comparing file names (which touches the file system) on
+each one is a measurable cost; see `lean4-uri-buffers'.")
+
+(defun lean4--uri-buffers-uncached (server uri)
+  "Return the buffers managed by SERVER that visit URI, the slow way."
+  (let ((path (eglot-uri-to-path uri))
+        result)
+    (dolist (buf (eglot--managed-buffers server))
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (when (and buffer-file-name
+                     (or (string= (expand-file-name buffer-file-name)
+                                  (expand-file-name path))
+                         (ignore-errors (file-equal-p buffer-file-name path))))
+            (push buf result)))))
+    (nreverse result)))
+
+(defun lean4-uri-buffers (server uri)
+  "Return the live buffers managed by SERVER that visit URI.
+The result is cached per URI and revalidated cheaply: the buffer must
+still be live, managed by SERVER and visiting the same file."
+  (let ((cached (gethash uri lean4--uri-buffer-cache)))
+    (if (and cached
+             (buffer-live-p (car cached))
+             (eq (buffer-local-value 'buffer-file-name (car cached)) (cdr cached))
+             (memq (car cached) (eglot--managed-buffers server)))
+        (list (car cached))
+      (let ((bufs (lean4--uri-buffers-uncached server uri)))
+        (if (= (length bufs) 1)
+            (puthash uri (cons (car bufs) (buffer-local-value 'buffer-file-name (car bufs)))
+                     lean4--uri-buffer-cache)
+          (remhash uri lean4--uri-buffer-cache))
+        bufs))))
+
 (defmacro lean4-with-uri-buffers (server uri &rest body)
   "Run BODY in each buffer managed by SERVER that visits URI."
   (declare (indent 2)
            (debug (form form &rest form)))
-  (let ((path-var (make-symbol "path")))
-    `(let ((,path-var (eglot-uri-to-path ,uri)))
-       (dolist (buf (eglot--managed-buffers ,server))
-         (when (buffer-live-p buf)
-           (with-current-buffer buf
-             (when (and buffer-file-name
-                        (or (ignore-errors (file-equal-p buffer-file-name ,path-var))
-                            (string= (expand-file-name buffer-file-name)
-                                     (expand-file-name ,path-var))))
-               ,@body)))))))
+  `(dolist (buf (lean4-uri-buffers ,server ,uri))
+     (with-current-buffer buf
+       ,@body)))
 
 (provide 'lean4-util)
 ;;; lean4-util.el ends here
