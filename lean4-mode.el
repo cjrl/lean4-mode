@@ -312,7 +312,8 @@ Invokes `lean4-mode-hook'."
   (set (make-local-variable 'font-lock-defaults) lean4-font-lock-defaults)
   (set (make-local-variable 'indent-tabs-mode) nil)
   (pcase lean4-input-method
-    ('abbrev (lean4-abbrev-mode 1))
+    ('abbrev (lean4-abbrev-mode 1)
+             (lean4-abbrev-global-mode 1))
     ('quail (require 'lean4-input)
             (set-input-method "Lean")))
   (setq-local indent-line-function 'lean4-indent-line)

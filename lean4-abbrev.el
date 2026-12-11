@@ -94,6 +94,29 @@ ABBREVIATION is written without the leader, e.g. (\"qed\" . \"∎\").
          (set-default sym val)
          (lean4-abbrev-reload)))
 
+(defcustom lean4-abbrev-elsewhere 'lean
+  "Where abbreviations work outside Lean source buffers.
+They apply in the minibuffer (search prompts, `query-replace', evil's
+ex commands, ...) and in isearch (including evil's / and ?).
+`lean' means: when started from a Lean buffer, the goal buffer, or a
+buffer in one of `lean4-abbrev-lean-modes'.  t means everywhere, nil
+nowhere."
+  :type '(choice (const :tag "When started from Lean buffers" lean)
+                 (const :tag "Everywhere" t)
+                 (const :tag "Nowhere" nil)))
+
+(defcustom lean4-abbrev-lean-modes '(lean4-mode lean4-info-mode lean-search-results-mode)
+  "Major modes whose minibuffer prompts and searches get abbreviations.
+See `lean4-abbrev-elsewhere'."
+  :type '(repeat symbol))
+
+(defcustom lean4-abbrev-show-hint t
+  "When non-nil, eldoc shows how to type the Unicode symbol at point.
+The hint (e.g. \"∀  \\forall \\all\") is combined with other eldoc
+sources such as the Lean server's hover, so it also appears in popups
+like eldoc-box."
+  :type 'boolean)
+
 (defface lean4-abbrev-pending-face
   '((t :underline t))
   "Face for an abbreviation that is being typed.")
@@ -256,8 +279,11 @@ replacement was made."
       (lean4-abbrev--cancel))))
 
 (defun lean4-abbrev--in-string-p (pos)
-  "Return non-nil if POS is inside a string literal."
-  (save-excursion (nth 3 (syntax-ppss pos))))
+  "Return non-nil if POS is inside a Lean string literal.
+Only Lean buffers are checked: in a minibuffer, quotes are search
+syntax, not strings."
+  (and (derived-mode-p 'lean4-mode)
+       (save-excursion (nth 3 (syntax-ppss pos)))))
 
 (defun lean4-abbrev--post-self-insert ()
   "Track and replace abbreviations as characters are typed."
@@ -296,6 +322,144 @@ replacement was made."
      ((not (lean4-abbrev--valid-p)) (lean4-abbrev--cancel))
      ((or (<= (point) lean4-abbrev--start) (> (point) lean4-abbrev--end))
       (lean4-abbrev-finish)))))
+
+;;;; Converting strings
+
+(defun lean4-abbrev-convert-string (string &optional finish)
+  "Return STRING with its \\abbreviations converted.
+The rules are those for typing: a complete abbreviation followed by a
+character that cannot continue it is replaced, as is (when
+`lean4-abbrev-eager') an unambiguous one at the very end.  An
+ambiguous abbreviation at the end is left for more input, unless
+FINISH is non-nil.  For pairs, \"$CURSOR\" is dropped."
+  (let ((len (length string)) (i 0) (parts nil))
+    (while (< i len)
+      (if (not (eq (aref string i) lean4-abbrev-leader))
+          (progn (push (substring string i (1+ i)) parts)
+                 (setq i (1+ i)))
+        ;; Extend the abbreviation as far as it stays a valid prefix.
+        (let ((k (1+ i)))
+          (while (and (< k len)
+                      (lean4-abbrev--prefix-p (substring string (1+ i) (1+ k))))
+            (setq k (1+ k)))
+          (let* ((text (substring string (1+ i) k))
+                 (expansion (lean4-abbrev-expansion text)))
+            (cond
+             ((and (= k len) expansion
+                   (or finish
+                       (and lean4-abbrev-eager (not (lean4-abbrev--extendable-p text)))))
+              (push (lean4-abbrev--display expansion) parts))
+             ((= k len)
+              (push (substring string i) parts))
+             (expansion
+              (push (lean4-abbrev--display expansion) parts))
+             (t
+              (push (substring string i k) parts)))
+            (setq i k)))))
+    (apply #'concat (nreverse parts))))
+
+;;;; Minibuffer and isearch
+
+(defvar isearch-string)
+(defvar isearch-message)
+(declare-function isearch-text-char-description "isearch")
+(declare-function isearch-search-and-update "isearch")
+(declare-function isearch-pop-state "isearch")
+(defvar isearch-cmds)
+(defvar isearch-success)
+
+(defun lean4-abbrev--lean-context-p (&optional buffer)
+  "Return non-nil if abbreviations apply to prompts and searches from BUFFER."
+  (pcase lean4-abbrev-elsewhere
+    ('t t)
+    ('nil nil)
+    (_ (when (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (or (apply #'derived-mode-p lean4-abbrev-lean-modes)
+               (bound-and-true-p lean4-abbrev-mode)
+               (equal (buffer-name) "*Lean Goal*")))))))
+
+(defun lean4-abbrev--minibuffer-setup ()
+  "Turn on `lean4-abbrev-mode' in a minibuffer opened from a Lean buffer."
+  (when (lean4-abbrev--lean-context-p
+         (window-buffer (minibuffer-selected-window)))
+    (lean4-abbrev-mode 1)))
+
+(defvar-local lean4-abbrev--isearch-active nil
+  "Non-nil while an isearch with abbreviations runs in this buffer.")
+
+(defun lean4-abbrev--isearch-setup ()
+  "Enable abbreviations for an isearch started in a Lean buffer."
+  (setq lean4-abbrev--isearch-active
+        (lean4-abbrev--lean-context-p (current-buffer))))
+
+(defun lean4-abbrev--isearch-process-search-string (orig string message)
+  "Around advice for `isearch-process-search-string'.
+Call ORIG with STRING and MESSAGE, unless appending STRING completes
+an abbreviation in the search string.  In that case, rewind isearch
+to its state before the abbreviation (as DEL would) and search for
+the converted text from there, so the search resumes from the right
+place even though the half-typed abbreviation matched nothing."
+  (if (not lean4-abbrev--isearch-active)
+      (funcall orig string message)
+    (let* ((full (concat isearch-string string))
+           (converted (lean4-abbrev-convert-string full)))
+      (if (equal converted full)
+          (funcall orig string message)
+        (let ((keep (or (compare-strings isearch-string nil nil converted nil nil) 0)))
+          ;; `compare-strings' returns t when equal, else ±(index+1).
+          (setq keep (if (eq keep t) (length converted) (1- (abs keep))))
+          (while (and (> (length isearch-string) keep) (cdr isearch-cmds))
+            (isearch-pop-state))
+          (if (string-prefix-p isearch-string converted)
+              (let ((rest (substring converted (length isearch-string))))
+                (funcall orig rest (mapconcat #'isearch-text-char-description rest "")))
+            ;; The history did not line up (e.g. yanked text): set directly.
+            (setq isearch-string converted
+                  isearch-message (mapconcat #'isearch-text-char-description
+                                             converted "")
+                  isearch-success t)
+            (isearch-search-and-update)))))))
+
+;;;###autoload
+(define-minor-mode lean4-abbrev-global-mode
+  "Use Lean abbreviations in minibuffers and isearch.
+Where exactly is controlled by `lean4-abbrev-elsewhere'.  Enabled
+automatically by `lean4-mode'."
+  :global t
+  (if lean4-abbrev-global-mode
+      (progn
+        (add-hook 'minibuffer-setup-hook #'lean4-abbrev--minibuffer-setup)
+        (add-hook 'isearch-mode-hook #'lean4-abbrev--isearch-setup)
+        (advice-add 'isearch-process-search-string :around
+                    #'lean4-abbrev--isearch-process-search-string))
+    (remove-hook 'minibuffer-setup-hook #'lean4-abbrev--minibuffer-setup)
+    (remove-hook 'isearch-mode-hook #'lean4-abbrev--isearch-setup)
+    (advice-remove 'isearch-process-search-string
+                   #'lean4-abbrev--isearch-process-search-string)))
+
+;;;; Typing hint
+
+(defun lean4-abbrev--hint-at (pos)
+  "Return the typing hint for the character at POS, or nil."
+  (when (and pos (< pos (point-max)) (>= pos (point-min)))
+    (let ((char (buffer-substring-no-properties pos (1+ pos))))
+      (when (> (string-to-char char) 127)
+        (when-let* ((abbrevs (lean4-abbrev-abbreviations-for char)))
+          (concat (propertize char 'face 'bold) "  "
+                  (mapconcat (lambda (a)
+                               (propertize (concat (string lean4-abbrev-leader) a)
+                                           'face 'font-lock-constant-face))
+                             (seq-take abbrevs 4) " ")))))))
+
+(defun lean4-abbrev-eldoc-function (callback &rest _)
+  "Eldoc function: pass CALLBACK how to type the symbol at point.
+Looks at the character after point, then the one before it."
+  (when lean4-abbrev-show-hint
+    (when-let* ((hint (or (lean4-abbrev--hint-at (point))
+                          (lean4-abbrev--hint-at (1- (point))))))
+      (funcall callback hint)
+      t)))
 
 ;;;; Completion
 
@@ -365,12 +529,16 @@ See the commentary of lean4-abbrev.el for the rules."
         (add-hook 'post-self-insert-hook #'lean4-abbrev--post-self-insert nil t)
         (add-hook 'post-command-hook #'lean4-abbrev--post-command nil t)
         (add-hook 'evil-insert-state-exit-hook #'lean4-abbrev-finish nil t)
-        (add-hook 'completion-at-point-functions #'lean4-abbrev-completion-at-point -50 t))
+        (add-hook 'completion-at-point-functions #'lean4-abbrev-completion-at-point -50 t)
+        (unless (minibufferp)
+          ;; After the server's hover, which eglot adds later.
+          (add-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function 90 t)))
     (lean4-abbrev-finish)
     (remove-hook 'post-self-insert-hook #'lean4-abbrev--post-self-insert t)
     (remove-hook 'post-command-hook #'lean4-abbrev--post-command t)
     (remove-hook 'evil-insert-state-exit-hook #'lean4-abbrev-finish t)
-    (remove-hook 'completion-at-point-functions #'lean4-abbrev-completion-at-point t)))
+    (remove-hook 'completion-at-point-functions #'lean4-abbrev-completion-at-point t)
+    (remove-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function t)))
 
 (provide 'lean4-abbrev)
 ;;; lean4-abbrev.el ends here

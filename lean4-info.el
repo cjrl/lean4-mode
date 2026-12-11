@@ -53,6 +53,7 @@ This mode is only used in temporary buffers, for fontification."
   (set (make-local-variable 'font-lock-defaults) lean4-info-font-lock-defaults))
 
 (declare-function lean4--idle-invalidate "lean4-mode")
+(declare-function lean4-abbrev-eldoc-function "lean4-abbrev")
 
 (defun lean4-ensure-info-buffer (buffer)
   "Create BUFFER if it does not exist.
@@ -68,6 +69,8 @@ Also choose settings used for the *Lean Goal* buffer."
       (eldoc-mode)
       ;; M-. (and evil's gd) on a goal subterm jumps to its definition.
       (add-hook 'xref-backend-functions #'lean4-info-xref-backend nil t)
+      ;; How to type the symbols in the goals.
+      (add-hook 'eldoc-documentation-functions #'lean4-abbrev-eldoc-function 90 t)
       (when (eq lean4-input-method 'quail)
         (require 'lean4-input)
         (set-input-method "Lean"))

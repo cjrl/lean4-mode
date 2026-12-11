@@ -904,6 +904,144 @@ no language server is started."
       (should (equal current-input-method "Lean"))
       (should-not lean4-abbrev-mode))))
 
+;;;; Abbreviations outside Lean buffers
+
+(ert-deftest lean4-test-convert-string ()
+  (let ((lean4-abbrev-eager t))
+    (dolist (case '(("\\forall x" . "∀ x")
+                    ("\\alpha" . "α")          ; unambiguous at the end: eager
+                    ("\\to" . "\\to")          ; ambiguous at the end: pending
+                    ("\\to x" . "→ x")
+                    ("\\a\\b " . "αβ ")
+                    ("\\N, \\R" . "ℕ, \\R")
+                    ("\\\\" . "\\")
+                    ("\\qqq z" . "\\qqq z")
+                    ("\\<> " . "⟨⟩ ")
+                    ("plain" . "plain")))
+      (should (equal (cons (car case) (lean4-abbrev-convert-string (car case))) case)))
+    (should (equal (lean4-abbrev-convert-string "\\to" t) "→"))))
+
+(defmacro lean4-test-isearch (content &rest body)
+  "Run BODY during an isearch in a visible `lean4-mode' buffer with CONTENT."
+  (declare (indent 1))
+  `(let ((buf (generate-new-buffer "isearch-test.lean")))
+     (unwind-protect
+         (with-current-buffer buf
+           (insert ,content)
+           (let ((lean4-mode-hook nil)) (lean4-mode))
+           (set-window-buffer (selected-window) buf)
+           (goto-char (point-min))
+           (isearch-mode t)
+           (unwind-protect (progn ,@body)
+             (isearch-done)))
+       (kill-buffer buf))))
+
+(defun lean4-test-isearch-type (keys)
+  "Type KEYS into the running isearch."
+  (dolist (c (string-to-list keys))
+    (isearch-process-search-string (string c) (string c))))
+
+(ert-deftest lean4-test-isearch-converts-and-finds ()
+  (lean4-test-isearch "theorem foo : ∀ x : ℕ, x = x := by\n  intro x\n"
+    (lean4-test-isearch-type "\\forall x")
+    (should (equal isearch-string "∀ x"))
+    (should isearch-success)
+    (should (equal (buffer-substring (- (point) 3) (point)) "∀ x"))
+    ;; DEL steps back past the whole abbreviation.
+    (isearch-delete-char)
+    (isearch-delete-char)
+    (should (equal isearch-string "∀"))))
+
+(ert-deftest lean4-test-isearch-ambiguous-then-delimiter ()
+  (lean4-test-isearch "def f : ℕ → ℕ := id\n"
+    (lean4-test-isearch-type "\\N \\to")
+    (should (equal isearch-string "ℕ \\to"))
+    (lean4-test-isearch-type " ")
+    (should (equal isearch-string "ℕ → "))
+    (should isearch-success)))
+
+(ert-deftest lean4-test-isearch-plain-text-untouched ()
+  (lean4-test-isearch "intro x\n"
+    (lean4-test-isearch-type "intro")
+    (should (equal isearch-string "intro"))
+    (should isearch-success)))
+
+(ert-deftest lean4-test-isearch-other-modes-untouched ()
+  (let ((buf (generate-new-buffer "isearch-other")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "\\forall in text")
+          (fundamental-mode)
+          (set-window-buffer (selected-window) buf)
+          (goto-char (point-min))
+          (let ((lean4-abbrev-elsewhere 'lean))
+            (lean4-abbrev-global-mode 1)
+            (isearch-mode t)
+            (unwind-protect
+                (progn (lean4-test-isearch-type "\\forall ")
+                       (should (equal isearch-string "\\forall ")))
+              (isearch-done))))
+      (kill-buffer buf))))
+
+(ert-deftest lean4-test-minibuffer-gets-abbrevs-from-lean-buffers ()
+  (let ((lean-buf (generate-new-buffer "src.lean"))
+        (other (generate-new-buffer "notes.txt"))
+        (mini (generate-new-buffer " *fake minibuffer*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer lean-buf (let ((lean4-mode-hook nil)) (lean4-mode)))
+          (dolist (case `((,lean-buf lean t) (,other lean nil) (,other t t) (,lean-buf nil nil)))
+            (with-current-buffer mini
+              (lean4-abbrev-mode -1)
+              (let ((lean4-abbrev-elsewhere (nth 1 case)))
+                (cl-letf (((symbol-function 'minibuffer-selected-window)
+                           (lambda () (let ((w (selected-window)))
+                                        (set-window-buffer w (car case)) w))))
+                  (lean4-abbrev--minibuffer-setup)))
+              (should (eq (and lean4-abbrev-mode t) (nth 2 case))))))
+      (mapc #'kill-buffer (list lean-buf other mini)))))
+
+(ert-deftest lean4-test-abbrevs-in-prompts-ignore-quotes ()
+  "Quotes are search syntax in prompts, not Lean strings."
+  (with-temp-buffer
+    (lean4-abbrev-mode 1)
+    (lean4-test-type "\"\\forall")
+    (should (equal (buffer-string) "\"∀"))))
+
+;;;; Typing hint
+
+(ert-deftest lean4-test-typing-hint ()
+  (lean4-test-typing
+    (insert "x ∀ y")
+    (let (hint)
+      (goto-char 3)                     ; on ∀
+      (lean4-abbrev-eldoc-function (lambda (doc &rest _) (setq hint doc)))
+      (should (string-prefix-p "∀  " (substring-no-properties hint)))
+      (should (string-match-p "\\\\forall" hint))
+      ;; Right after the symbol works too.
+      (setq hint nil)
+      (goto-char 4)
+      (lean4-abbrev-eldoc-function (lambda (doc &rest _) (setq hint doc)))
+      (should (string-prefix-p "∀" (substring-no-properties hint)))
+      ;; Plain ASCII gives no hint.
+      (setq hint nil)
+      (goto-char (point-max))
+      (should-not (lean4-abbrev-eldoc-function (lambda (doc &rest _) (setq hint doc))))
+      (should-not hint)
+      (let ((lean4-abbrev-show-hint nil))
+        (goto-char 3)
+        (should-not (lean4-abbrev-eldoc-function #'ignore))))))
+
+(ert-deftest lean4-test-typing-hint-registered ()
+  (lean4-test-typing
+    (should (memq #'lean4-abbrev-eldoc-function eldoc-documentation-functions)))
+  (let ((name " *lean4-test-goal-hint*"))
+    (unwind-protect
+        (progn (lean4-ensure-info-buffer name)
+               (with-current-buffer name
+                 (should (memq #'lean4-abbrev-eldoc-function eldoc-documentation-functions))))
+      (kill-buffer name))))
+
 ;;;; Region indentation (evil's = operator)
 
 (ert-deftest lean4-test-indent-region-keeps-code ()
