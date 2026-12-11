@@ -15,7 +15,7 @@
         (when (get-buffer checkdoc-diagnostic-buffer)
           (kill-buffer checkdoc-diagnostic-buffer))
         (checkdoc-current-buffer t)
-        (when-let ((buf (get-buffer checkdoc-diagnostic-buffer)))
+        (when-let* ((buf (get-buffer checkdoc-diagnostic-buffer)))
           (with-current-buffer buf
             (goto-char (point-min))
             (while (re-search-forward "^\\(.+\\.el:[0-9]+: .*\\)$" nil t)

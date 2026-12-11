@@ -418,7 +418,7 @@ binds RET to `eldoc-doc-buffer' (opening a dedicated buffer with the full
 diagnostic message).  This also enables hover popups when
 `eldoc-box-hover-mode' is active."
   (when (derived-mode-p 'lean4-mode)
-    (when-let ((diag-buf (get-buffer (flymake--diagnostics-buffer-name))))
+    (when-let* ((diag-buf (get-buffer (flymake--diagnostics-buffer-name))))
       (with-current-buffer diag-buf
         (unless (memq #'lean4--flymake-diagnostics-eldoc
                       eldoc-documentation-functions)
@@ -575,7 +575,7 @@ Eglot not to validate the version."
 (defun lean4-restart-server ()
   "Restart the Lean server for the current project."
   (interactive)
-  (if-let ((server (eglot-current-server)))
+  (if-let* ((server (eglot-current-server)))
       (eglot-reconnect server)
     (eglot-ensure)
     (message "Starting Lean server...")))

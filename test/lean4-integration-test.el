@@ -102,7 +102,7 @@ def broken : Nat := undefinedThing
 
 (defun lean4-itest--goal-buffer-text ()
   "Return the text of the info buffer, or nil if it is empty."
-  (when-let ((buf (get-buffer lean4-info-buffer-name)))
+  (when-let* ((buf (get-buffer lean4-info-buffer-name)))
     (with-current-buffer buf
       (let ((s (buffer-substring-no-properties (point-min) (point-max))))
         (unless (string-empty-p s) s)))))
