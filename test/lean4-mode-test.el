@@ -1,0 +1,517 @@
+;;; lean4-mode-test.el --- Unit tests for lean4-mode -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; Fast tests that need neither a Lean toolchain nor a network.
+;; Run with `make unit'.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'lean4-mode)
+
+;;;; Helpers
+
+(defmacro lean4-test-with-buffer (content &rest body)
+  "Run BODY in a `lean4-mode' buffer holding CONTENT.
+Point starts at the position of the first \"|\" in CONTENT (which is
+removed), or at the end of the buffer.  The buffer visits no file, so
+no language server is started."
+  (declare (indent 1) (debug (form body)))
+  `(with-temp-buffer
+     (let ((lean4-mode-hook nil))
+       (insert ,content)
+       (goto-char (point-min))
+       (let ((cursor (search-forward "|" nil t)))
+         (when cursor (delete-char -1))
+         (lean4-mode)
+         (font-lock-ensure)
+         (goto-char (or (and cursor (1- cursor)) (point-max)))
+         ,@body))))
+
+(defmacro lean4-test-with-temp-dir (var &rest body)
+  "Bind VAR to a fresh temporary directory while running BODY."
+  (declare (indent 1) (debug (symbolp body)))
+  `(let ((,var (file-name-as-directory (make-temp-file "lean4-test-" t))))
+     (unwind-protect (progn ,@body)
+       (delete-directory ,var t))))
+
+(defun lean4-test-touch (dir &rest names)
+  "Create empty files NAMES (relative paths) under DIR."
+  (dolist (name names)
+    (let ((file (expand-file-name name dir)))
+      (make-directory (file-name-directory file) t)
+      (write-region "" nil file nil 'silent))))
+
+(defun lean4-test-face-at (string &optional nth)
+  "Return the face of the NTH (default first) occurrence of STRING."
+  (save-excursion
+    (goto-char (point-min))
+    (dotimes (_ (or nth 1)) (search-forward string))
+    (get-text-property (match-beginning 0) 'face)))
+
+;;;; Syntax and font-lock
+
+(ert-deftest lean4-test-comments ()
+  (lean4-test-with-buffer "def a := 1 -- line| comment\n/- block\n -/ def b := 2"
+    (should (lean4-in-comment-p))
+    (search-forward "block")
+    (should (lean4-in-comment-p))
+    (search-forward "def b")
+    (should-not (lean4-in-comment-p))))
+
+(ert-deftest lean4-test-nested-block-comment ()
+  (lean4-test-with-buffer "/- outer /- inner -/ still| comment -/ def x := 1"
+    (should (lean4-in-comment-p))
+    (search-forward "def")
+    (should-not (lean4-in-comment-p))))
+
+(ert-deftest lean4-test-font-lock-declarations ()
+  (lean4-test-with-buffer "theorem foo_bar : True := by\n  sorry\n"
+    (should (eq (lean4-test-face-at "theorem") 'font-lock-keyword-face))
+    (should (eq (lean4-test-face-at "foo_bar") 'font-lock-function-name-face))
+    (should (eq (lean4-test-face-at "sorry") 'font-lock-warning-face))))
+
+(ert-deftest lean4-test-font-lock-commands ()
+  (lean4-test-with-buffer "#check Nat\n#eval 1 + 1\n"
+    (should (eq (lean4-test-face-at "#check") 'font-lock-keyword-face))
+    (should (eq (lean4-test-face-at "#eval") 'font-lock-keyword-face))))
+
+(ert-deftest lean4-test-unicode-identifiers-are-words ()
+  (lean4-test-with-buffer "def |α₁ := 1"
+    (should (equal (thing-at-point 'symbol t) "α₁"))))
+
+;;;; Indentation
+
+(ert-deftest lean4-test-indent-blank-line-follows-previous ()
+  (lean4-test-with-buffer "theorem t : True := by\n    trivial\n|"
+    (let ((lean4-indent-blank-line-like-previous t))
+      (lean4-indent-line)
+      (should (= (current-indentation) 4))
+      (should (= (current-column) 4)))))
+
+(ert-deftest lean4-test-indent-blank-line-skips-blank-lines ()
+  (lean4-test-with-buffer "def f :=\n  let x := 1\n\n\n|"
+    (let ((lean4-indent-blank-line-like-previous t))
+      (lean4-indent-line)
+      (should (= (current-indentation) 2)))))
+
+(ert-deftest lean4-test-indent-blank-line-option-off-uses-eri ()
+  (let ((with-option-off
+         (lean4-test-with-buffer "theorem t : True := by\n    trivial\n|"
+           (let ((lean4-indent-blank-line-like-previous nil))
+             (lean4-indent-line)
+             (current-indentation))))
+        (eri
+         (lean4-test-with-buffer "theorem t : True := by\n    trivial\n|"
+           (lean4-eri-indent)
+           (current-indentation))))
+    (should (= with-option-off eri))))
+
+(ert-deftest lean4-test-indent-cycles-after-first-tab ()
+  "A second TAB on a blank line keeps cycling instead of sticking."
+  (lean4-test-with-buffer "theorem t : True := by\n    trivial\n|"
+    (lean4-indent-line)
+    (let ((first (current-indentation)))
+      (lean4-indent-line)
+      (should-not (= (current-indentation) first)))))
+
+(ert-deftest lean4-test-indent-moves-point-to-indentation ()
+  (lean4-test-with-buffer "def f :=\n |   1"
+    (lean4-indent-line)
+    (should (= (current-column) (current-indentation)))))
+
+(ert-deftest lean4-test-eri-points-on-line ()
+  (with-temp-buffer
+    (insert "f x y = g 3")
+    (should (equal (lean4-eri-calculate-indentation-points-on-line nil)
+                   '(0 2 4 6 8 10)))
+    (should (equal (lean4-eri-calculate-indentation-points-on-line 5)
+                   '(0 2 4)))))
+
+;;;; Server command
+
+(ert-deftest lean4-test-server-command-default ()
+  (let ((lean4-server-command '("lake" "serve"))
+        (lean4-server-arguments nil))
+    (should (equal (lean4--server-command) '("lake" "serve")))
+    (should (equal (lean4--server-class-init)
+                   '(lean4-eglot-lsp-server "lake" "serve")))))
+
+(ert-deftest lean4-test-server-command-with-arguments ()
+  (let ((lean4-server-command '("lake" "serve"))
+        (lean4-server-arguments '("-M" "16384" "-j" "8")))
+    (should (equal (lean4--server-command)
+                   '("lake" "serve" "--" "-M" "16384" "-j" "8")))))
+
+(ert-deftest lean4-test-eglot-server-program-registered ()
+  (should (eq (cdr (assq 'lean4-mode eglot-server-programs))
+              #'lean4--server-class-init)))
+
+;;;; Project detection
+
+(ert-deftest lean4-test-find-root-outermost-toolchain ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "lean-toolchain"
+                      ".lake/packages/mathlib/lean-toolchain"
+                      ".lake/packages/mathlib/Mathlib/Foo.lean")
+    (let ((lean4-workspace-roots nil)
+          (lean4-workspace-exclusions nil))
+      (should (file-equal-p
+               (lean4--find-root
+                (expand-file-name ".lake/packages/mathlib/Mathlib/Foo.lean" dir))
+               dir)))))
+
+(ert-deftest lean4-test-find-root-no-toolchain ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "Scratch.lean")
+    (let ((lean4-workspace-roots nil)
+          (lean4-workspace-exclusions nil))
+      (should-not (lean4--find-root (expand-file-name "Scratch.lean" dir))))))
+
+(ert-deftest lean4-test-find-root-configured-root-wins ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "lean-toolchain" "sub/A.lean")
+    (let ((lean4-workspace-roots (list (expand-file-name "sub" dir)))
+          (lean4-workspace-exclusions nil))
+      (should (file-equal-p (lean4--find-root (expand-file-name "sub/A.lean" dir))
+                            (expand-file-name "sub" dir))))))
+
+(ert-deftest lean4-test-find-root-exclusion ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "lean-toolchain" "vendored/A.lean")
+    (let ((lean4-workspace-roots nil)
+          (lean4-workspace-exclusions (list (expand-file-name "vendored" dir))))
+      (should (eq (lean4--find-root (expand-file-name "vendored/A.lean" dir))
+                  'excluded))
+      (let ((eglot-lsp-context t))
+        (should-not (lean4-project-find (expand-file-name "vendored/A.lean" dir)))))))
+
+(ert-deftest lean4-test-project-find-only-in-eglot-context ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "lean-toolchain" "A.lean")
+    (let ((file (expand-file-name "A.lean" dir)))
+      (should-not (lean4-project-find file))
+      (let ((eglot-lsp-context t))
+        (should (eq (car (lean4-project-find file)) 'lake))))))
+
+(ert-deftest lean4-test-project-root-errors-outside-project ()
+  (lean4-test-with-temp-dir dir
+    (let ((default-directory dir)
+          (lean4-workspace-roots nil)
+          (lean4-workspace-exclusions nil))
+      (should-error (lean4-project-root) :type 'user-error))))
+
+;;;; Mode activation
+
+(ert-deftest lean4-test-visiting-file-outside-project-starts-no-server ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "Scratch.lean")
+    (let ((ensured 0)
+          (inhibit-message t))
+      (cl-letf (((symbol-function 'eglot-ensure) (lambda () (cl-incf ensured))))
+        (let ((buf (find-file-noselect (expand-file-name "Scratch.lean" dir))))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (derived-mode-p 'lean4-mode))
+                (should (equal current-input-method "Lean"))
+                (should (= ensured 0)))
+            (kill-buffer buf)))))))
+
+(ert-deftest lean4-test-visiting-file-in-project-starts-server ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "lean-toolchain" "Demo/A.lean")
+    (let ((ensured 0))
+      (cl-letf (((symbol-function 'eglot-ensure) (lambda () (cl-incf ensured))))
+        (let ((buf (find-file-noselect (expand-file-name "Demo/A.lean" dir))))
+          (unwind-protect
+              (with-current-buffer buf
+                (should (derived-mode-p 'lean4-mode))
+                (should (= ensured 1))
+                (should (memq #'lean4-whitespace-cleanup before-save-hook)))
+            (kill-buffer buf)))))))
+
+(ert-deftest lean4-test-default-keybindings ()
+  (should (eq (keymap-lookup lean4-mode-map "C-c C-i") #'lean4-toggle-info))
+  (should (eq (keymap-lookup lean4-mode-map "C-c C-r") #'lean4-restart-server))
+  (should (eq (keymap-lookup lean4-mode-map "C-c C-b") #'lean4-lake-build))
+  (should (eq (keymap-lookup lean4-mode-map "C-c C-d")
+              #'lean4-refresh-file-dependencies)))
+
+;;;; Input method
+
+(defun lean4-test-translation (key)
+  "Return the first translation of KEY in the Lean input method, as a string."
+  (let ((tr (car (quail-lookup-key key))))
+    (cond ((integerp tr) (string tr))
+          ((stringp tr) tr)
+          ((vectorp tr) (let ((x (aref tr 0))) (if (integerp x) (string x) x))))))
+
+(ert-deftest lean4-test-input-method-translates-abbreviations ()
+  (require 'lean4-input)
+  (with-temp-buffer
+    (set-input-method "Lean")
+    (should (equal (lean4-test-translation "\\alpha") "α"))
+    (should (equal (lean4-test-translation "\\to") "→"))
+    (should (equal (lean4-test-translation "\\N") "ℕ"))
+    (should (equal (lean4-test-translation "\\<") "⟨"))))
+
+;;;; Diagnostics
+
+(ert-deftest lean4-test-diagnostics-coalesced-per-document ()
+  "Bursts for one file coalesce, but no file's refresh is dropped."
+  (let ((lean4--diagnostics-pending nil)
+        (scheduled nil))
+    (cl-letf (((symbol-function 'run-with-timer)
+               (lambda (_secs _repeat _fn &rest args) (push args scheduled))))
+      (lean4--schedule-diagnostics 'server "file:///A.lean")
+      (lean4--schedule-diagnostics 'server "file:///A.lean")
+      (lean4--schedule-diagnostics 'server "file:///B.lean")
+      (should (equal (reverse scheduled)
+                     '((server "file:///A.lean") (server "file:///B.lean")))))))
+
+(ert-deftest lean4-test-diagnostics-handled-clears-only-that-document ()
+  (let ((lean4--diagnostics-pending (list (cons 'server "file:///A.lean")
+                                          (cons 'server "file:///B.lean"))))
+    (cl-letf (((symbol-function 'jsonrpc--sync-request-alist) #'ignore)
+              ((symbol-function 'eglot--managed-buffers) #'ignore))
+      (lean4--handle-diagnostics 'server "file:///A.lean")
+      (should (equal lean4--diagnostics-pending
+                     (list (cons 'server "file:///B.lean")))))))
+
+(ert-deftest lean4-test-flymake-compat-list-message ()
+  (let ((args (list (current-buffer) 1 2 :error
+                    (list "Lean 4" nil "first line\nsecond line")
+                    (list (cons 'eglot-lsp-diag nil)))))
+    (lean4--flymake-diag-compat args)
+    (should (equal (nth 4 args) "first line second line"))
+    (should (equal (alist-get 'lean4-full-message (nth 5 args))
+                   "first line\nsecond line"))
+    (should (assq 'eglot-lsp-diag (nth 5 args)))))
+
+(ert-deftest lean4-test-flymake-compat-string-without-data ()
+  (let ((args (list (current-buffer) 1 2 :error "a\nb")))
+    (lean4--flymake-diag-compat args)
+    (should (equal args (list (current-buffer) 1 2 :error "a b")))))
+
+;;;; Code actions
+
+(defun lean4-test-try-this-action (title new-text)
+  "Return a CodeAction plist titled TITLE that inserts NEW-TEXT."
+  (list :title title
+        :edit (list :documentChanges
+                    (vector (list :textDocument (list :uri "file:///A.lean" :version 1)
+                                  :edits (vector (list :range nil :newText new-text)))))))
+
+(ert-deftest lean4-test-try-this-titles-disambiguated ()
+  (let ((actions (list (lean4-test-try-this-action "Apply 'Try this'" "exact foo")
+                       (lean4-test-try-this-action "Apply 'Try this'" "exact bar")
+                       (lean4-test-try-this-action "Other" "x"))))
+    (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'srv))
+              ((symbol-function 'lean4--lean-server-p) (lambda (s) (eq s 'srv))))
+      (lean4-mode--before--eglot-read-execute-code-action (list actions)))
+    (should (equal (mapcar (lambda (a) (plist-get a :title)) actions)
+                   '("Apply 'Try this': exact foo"
+                     "Apply 'Try this': exact bar"
+                     "Other")))))
+
+(ert-deftest lean4-test-try-this-tolerates-missing-document-changes ()
+  (let ((actions (list (list :title "Apply 'Try this'"
+                             :edit (list :changes (list :file:///A.lean [])))
+                       (list :title "Apply 'Try this'"
+                             :edit (list :documentChanges [])))))
+    (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'srv))
+              ((symbol-function 'lean4--lean-server-p) (lambda (s) (eq s 'srv))))
+      (lean4-mode--before--eglot-read-execute-code-action (list actions)))
+    (should (equal (plist-get (car actions) :title) "Apply 'Try this'"))))
+
+;;;; Info buffer
+
+(ert-deftest lean4-test-fontify-string-skips-mode-hooks ()
+  (let* ((runs 0)
+         (hook (lambda () (cl-incf runs))))
+    (add-hook 'prog-mode-hook hook)
+    (unwind-protect
+        (progn
+          (lean4-info--fontify-string "x : Nat\n⊢ x = x")
+          (lean4-info--fontify-string "y : Nat\n⊢ y = y")
+          (should (= runs 0)))
+      (remove-hook 'prog-mode-hook hook))))
+
+(ert-deftest lean4-test-fontify-string-refontifies-on-reuse ()
+  "The reused buffer must fontify every string, not just the first."
+  (dolist (s '("h : p\n⊢ p" "hq : q\n⊢ q"))
+    (let ((out (lean4-info--fontify-string s)))
+      (should (equal (substring-no-properties out) s))
+      (should (eq (get-text-property (string-search "⊢" out) 'face out)
+                  'font-lock-keyword-face)))))
+
+(ert-deftest lean4-test-parse-goal ()
+  (let* ((text (lambda (s) (list :text s)))
+         (tag (lambda (p expr) (list :tag (vector (list :info (list :p p)) expr))))
+         (goal (list :userName "succ"
+                     :goalPrefix "⊢ "
+                     :ctx (list :p "ctx")
+                     :hyps (vector (list :names ["a" "b"]
+                                         :type (list :tag (vector (list :info (list :p "1"))
+                                                                  (funcall text "Nat")))))
+                     :type (list :tag (vector (list :info (list :p "2"))
+                                              (list :append
+                                                    (vector (funcall text "a + ")
+                                                            (funcall tag "3" (funcall text "b"))
+                                                            (funcall text " = b + a"))))))))
+    (let ((s (lean4-info-parse-goal goal)))
+      (should (equal (substring-no-properties s)
+                     "case succ\na b : Nat\n⊢ a + b = b + a"))
+      ;; The "b" inside the nested tag carries both its own and the parent tag.
+      (should (equal (get-text-property (string-search "b =" s) 'lean4-p s)
+                     '("3" "2" "ctx"))))))
+
+(ert-deftest lean4-test-rpc-session-is-reused ()
+  (let ((lean4--rpc-server nil) (lean4--rpc-uri nil) (lean4--rpc-sessionId nil)
+        (lean4--rpc-textDocument nil) (lean4--rpc-position nil)
+        (lean4--rpc-timer 'fake-timer)
+        (server 'server-1) (uri "file:///A.lean") (line 0)
+        (connects 0))
+    (cl-letf (((symbol-function 'eglot-current-server) (lambda () server))
+              ((symbol-function 'eglot--TextDocumentPositionParams)
+               (lambda () (list :textDocument (list :uri uri)
+                                :position (list :line line :character 0))))
+              ((symbol-function 'jsonrpc-request)
+               (lambda (_server method _params &rest _)
+                 (should (eq method :$/lean/rpc/connect))
+                 (list :sessionId (format "s%d" (cl-incf connects))))))
+      (lean4--rpc-connect)
+      (setq line 5)
+      (lean4--rpc-connect)
+      (should (= connects 1))
+      (should (equal lean4--rpc-position '(:line 5 :character 0)))
+      (setq uri "file:///B.lean")
+      (lean4--rpc-connect)
+      (should (= connects 2))
+      (setq server 'server-2)
+      (lean4--rpc-connect)
+      (should (= connects 3))
+      (should (equal lean4--rpc-sessionId "s3")))))
+
+(ert-deftest lean4-test-rpc-expired-session-reconnects ()
+  (let ((lean4--rpc-server 'srv) (lean4--rpc-uri "file:///A.lean")
+        (lean4--rpc-sessionId "old") (refreshes 0))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'run-with-timer)
+                 (lambda (_secs _repeat fn &rest args) (apply fn args)))
+                ((symbol-function 'lean4-info-buffer-refresh)
+                 (lambda () (cl-incf refreshes))))
+        (funcall (lean4--rpc-error-handler (current-buffer))
+                 (list :code -32603 :message "other error"))
+        (should (equal lean4--rpc-sessionId "old"))
+        (funcall (lean4--rpc-error-handler (current-buffer))
+                 (list :code -32900 :message "Outdated RPC session"))
+        (should-not lean4--rpc-sessionId)
+        (should (= refreshes 1))))))
+
+;;;; Fringe
+
+(ert-deftest lean4-test-fringe-overlays-replaced-not-accumulated ()
+  (with-temp-buffer
+    (insert "line 1\nline 2\nline 3\n")
+    (let ((lean4-show-file-progress t)
+          (range (list :start (list :line 1 :character 0)
+                       :end (list :line 2 :character 0))))
+      (setq lean4-fringe-data (vector (list :range range :kind 1)))
+      (lean4-fringe-update-progress-overlays)
+      (lean4-fringe-update-progress-overlays)
+      (should (= (length (overlays-in (point-min) (point-max))) 1))
+      (setq lean4-fringe-data [])
+      (lean4-fringe-update-progress-overlays)
+      (should (= (length (overlays-in (point-min) (point-max))) 0)))))
+
+;;;; Compilation
+
+(defun lean4-test-parse-compile-line (line)
+  "Parse LINE in a compilation buffer; return (FILE LINE COL TYPE) or nil.
+COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((inhibit-read-only t))
+      (insert line "\n"))
+    (compilation--ensure-parse (point-max))
+    (goto-char (point-min))
+    (when-let* ((msg (get-text-property (point) 'compilation-message))
+                (loc (compilation--message->loc msg)))
+      (list (caar (compilation--loc->file-struct loc))
+            (compilation--loc->line loc)
+            (compilation--loc->col loc)
+            (compilation--message->type msg)))))
+
+(ert-deftest lean4-test-compile-regexp-lean-format ()
+  (require 'compile)
+  (should (equal (lean4-test-parse-compile-line
+                  "Demo/Basic.lean:12:4: error: unknown identifier 'x'")
+                 '("Demo/Basic.lean" 12 5 2)))
+  (should (equal (lean4-test-parse-compile-line
+                  "Demo/Basic.lean:3:0: warning: declaration uses 'sorry'")
+                 '("Demo/Basic.lean" 3 1 1))))
+
+(ert-deftest lean4-test-compile-regexp-lake-format ()
+  (require 'compile)
+  (should (equal (lean4-test-parse-compile-line
+                  "error: ././Demo/Basic.lean:7:2: unsolved goals")
+                 '("Demo/Basic.lean" 7 3 2)))
+  (should (equal (lean4-test-parse-compile-line
+                  "warning: ./Demo.lean:1:10: unused variable `h`")
+                 '("Demo.lean" 1 11 1))))
+
+(ert-deftest lean4-test-compile-regexp-tolerates-ansi-colors ()
+  (require 'compile)
+  (should (equal (lean4-test-parse-compile-line
+                  "\e[1;31merror:\e[m Demo/Basic.lean:7:2: unsolved goals")
+                 '("Demo/Basic.lean" 7 3 2)))
+  (should (equal (lean4-test-parse-compile-line
+                  "\e[1;34minfo:\e[m Demo.lean:1:0: Nat.succ (n : Nat) : Nat")
+                 '("Demo.lean" 1 1 0))))
+
+(ert-deftest lean4-test-lake-build-runs-in-project-root ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "lean-toolchain" "Demo/A.lean")
+    (let (ran-in ran-command)
+      (cl-letf (((symbol-function 'compilation-start)
+                 (lambda (command &rest _)
+                   (setq ran-in default-directory ran-command command)
+                   (get-buffer-create " *fake lake build*")))
+                ((symbol-function 'save-some-buffers) #'ignore))
+        (with-temp-buffer
+          (setq buffer-file-name (expand-file-name "Demo/A.lean" dir))
+          (lean4-lake-build)
+          (setq buffer-file-name nil)))
+      (kill-buffer " *fake lake build*")
+      (should (file-equal-p ran-in dir))
+      (should (equal ran-command lean4-lake-build-command)))))
+
+(ert-deftest lean4-test-cache-get-only-stops-this-project ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "a/lean-toolchain" "a/A.lean" "b/lean-toolchain" "b/B.lean")
+    (let ((stopped nil)
+          (lean4-mode-hook nil)
+          (fake (get-buffer-create " *fake cache get*"))
+          (bufs nil))
+      (unwind-protect
+          (progn
+            (cl-letf (((symbol-function 'eglot-ensure) #'ignore))
+              (setq bufs (list (find-file-noselect (expand-file-name "a/A.lean" dir))
+                               (find-file-noselect (expand-file-name "b/B.lean" dir)))))
+            (cl-letf (((symbol-function 'eglot-current-server)
+                       (lambda () (intern (file-name-base buffer-file-name))))
+                      ((symbol-function 'eglot-shutdown) (lambda (s) (push s stopped)))
+                      ((symbol-function 'compilation-start) (lambda (&rest _) fake)))
+              (with-current-buffer (car bufs)
+                (lean4-lake-cache-get)))
+            (should (equal stopped '(A)))
+            (with-current-buffer fake
+              (should (local-variable-p 'compilation-finish-functions))))
+        (mapc #'kill-buffer bufs)
+        (kill-buffer fake)))))
+
+(provide 'lean4-mode-test)
+;;; lean4-mode-test.el ends here

@@ -1,4 +1,31 @@
-This repository is an unofficial fork of `lean4-mode`.
+This repository is an unofficial fork of `lean4-mode`, based on the Eglot
+port (bustercopley → ultronozm → ghseeli), with a focus on speed and
+friction-free defaults.
+
+What this fork adds
+===================
+
+* **Faster goal display.** The info buffer no longer spins up a fresh
+  major mode (and your whole `prog-mode-hook`) for every goal on every
+  refresh, and widget mode (`lean4-info-plain nil`) reuses one RPC session
+  per file instead of making a blocking connect request on every refresh.
+* **No dropped diagnostics.** Diagnostic refreshes are coalesced per file;
+  previously a burst from one file could swallow another file's update.
+* **Server arguments.** `lean4-server-arguments` passes flags such as
+  `-M`/`-j` through `lake serve -- ...`.
+* **Project commands.** `lean4-lake-build` (`C-c C-b`),
+  `lean4-lake-cache-get` (stops *only this project's* server, fetches the
+  Mathlib cache, restarts it), `lean4-restart-server` (`C-c C-r`).
+* **Clickable build errors.** Lean and Lake messages (including Lake's ANSI
+  colors) are parsed by `compile`, with correct 0-based column handling.
+* **Smarter TAB on blank lines.** Jumps to the previous line's indentation
+  first, then cycles as before (`lean4-indent-blank-line-like-previous`).
+* **Default key bindings** under `C-c C-...` (see below).
+* **Fixes:** no longer clobbers Flymake's global auto-start setting;
+  compatible with Emacs 31's jsonrpc; robust "Try this" code-action
+  titles; correct customization groups.
+* **Tests and CI:** ERT unit tests, end-to-end tests against a real
+  `lake serve`, byte-compilation with warnings as errors, and checkdoc.
 
 Installation
 ============
@@ -65,23 +92,26 @@ Some useful variables:
 * `lean4-idle-delay`: refresh delay for goals/messages at point (default: 0.3)
 * `lean4-info-plain`: plain goals (t) vs widget-based hover docs (nil; experimental)
 * `lean4-show-file-progress`: highlight server processing progress (default: t)
+* `lean4-server-arguments`: extra flags for the Lean server, e.g. `'("-M" "16384" "-j" "8")`
+* `lean4-server-command`: how to start the server (default: `("lake" "serve")`)
+* `lean4-indent-blank-line-like-previous`: TAB on a blank line matches the previous line (default: t)
+* `lean4-lake-build-command`: command for `lean4-lake-build` (default: `"lake build"`)
 
 Key Bindings and Commands
 =========================
 
-`lean4-mode` does not bind keys by default.  We suggest adding something like the following to your config:
-```elisp
-(with-eval-after-load 'lean4-mode
-  (keymap-set lean4-mode-map "C-c C-k" #'quail-show-key)
-  (keymap-set lean4-mode-map "C-c C-i" #'lean4-toggle-info)
-  (keymap-set lean4-mode-map "C-c C-d" #'lean4-refresh-file-dependencies))
-```
-This yields the setup:
-| Key                | Function                             |
-|--------------------|--------------------------------------|
-| <kbd>C-c C-k</kbd> | show keystroke for symbol            |
-| <kbd>C-c C-d</kbd> | restart Lean server for current file |
-| <kbd>C-c C-i</kbd> | toggle goal/messages buffer          |
+`lean4-mode` binds these keys by default:
+
+| Key                | Function                                   |
+|--------------------|--------------------------------------------|
+| <kbd>C-c C-i</kbd> | toggle goal/messages buffer                |
+| <kbd>C-c C-k</kbd> | show keystroke for symbol at point         |
+| <kbd>C-c C-d</kbd> | refresh file dependencies (re-elaborate)   |
+| <kbd>C-c C-r</kbd> | restart the Lean server                    |
+| <kbd>C-c C-b</kbd> | `lake build` (with <kbd>C-u</kbd>: edit command) |
+| <kbd>C-c C-l</kbd> | list diagnostics                           |
+
+`M-x lean4-lake-cache-get` fetches the Mathlib cache for the current project.
 
 Diagnostics are provided via Flymake (through Eglot). Use `next-error` / `previous-error`
 (e.g. <kbd>M-g n</kbd> / <kbd>M-g p</kbd>) to navigate them.
@@ -103,3 +133,18 @@ To set compilation commands on a per-project basis, use a directory local variab
 in `/path/to/project/root/.dir-locals.el`.
 
 You can build individual files using `M-x compile` and, e.g., `lake env lean Foo.lean`.
+
+Development
+===========
+
+```sh
+make deps         # install test dependencies into .deps/ (once)
+make compile      # byte-compile, warnings are errors
+make unit         # fast unit tests, no Lean needed
+make integration  # end-to-end tests against a real `lake serve` (needs elan)
+make checkdoc     # docstring conventions
+make lint         # package-lint (advisory)
+```
+
+The integration tests create a throwaway Lake project using the `lean` on
+your `PATH` (override with `LEAN4_TEST_TOOLCHAIN`).

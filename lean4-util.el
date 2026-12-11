@@ -60,6 +60,7 @@ Counts from the beginning of the line."
   (nth 4 (syntax-ppss)))
 
 (defmacro lean4-with-uri-buffers (server uri &rest body)
+  "Run BODY in each buffer managed by SERVER that visits URI."
   (declare (indent 2)
            (debug (form form &rest form)))
   (let ((path-var (make-symbol "path")))

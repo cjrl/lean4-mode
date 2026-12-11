@@ -47,7 +47,7 @@
      :background "navajo white")
     (t :inverse-video t))
   "Face to highlight the fringe of Lean file processing progress."
-  :group 'lean)
+  :group 'lean4)
 
 (defface lean4-fringe-fringe-fatal-error-face
   '((((class color) (background light))
@@ -56,9 +56,10 @@
      :background "red")
     (t :inverse-video t))
   "Face to highlight the fringe of Lean file fatal errors."
-  :group 'lean)
+  :group 'lean4)
 
 (defun lean4-fringe-fringe-face (lean-file-progress-processing-info)
+  "Return the fringe face for LEAN-FILE-PROGRESS-PROCESSING-INFO."
   (let ((kind (cl-getf lean-file-progress-processing-info :kind)))
     (cond
      ((eq kind 1) 'lean4-fringe-fringe-processing-face)
@@ -66,15 +67,18 @@
 
 (defvar-local lean4-fringe-data nil)
 
+(defvar-local lean4-fringe--overlays nil
+  "Progress overlays currently shown in this buffer.")
+
 (defun lean4-fringe-update-progress-overlays ()
   "Update processing bars in the current buffer."
-  (dolist (ov (flatten-tree (overlay-lists)))
-    (when (eq (overlay-get ov 'face) 'lean4-fringe-face)
-      (delete-overlay ov)))
+  (mapc #'delete-overlay lean4-fringe--overlays)
+  (setq lean4-fringe--overlays nil)
   (when lean4-show-file-progress
     (seq-doseq (item lean4-fringe-data)
       (let* ((reg (eglot-range-region (cl-getf item :range)))
              (ov (make-overlay (car reg) (cdr reg))))
+        (push ov lean4-fringe--overlays)
         (overlay-put ov 'face 'lean4-fringe-face)
         (overlay-put ov 'line-prefix
                      (propertize " " 'display
@@ -84,6 +88,7 @@
 (defvar-local lean4-fringe-delay-timer nil)
 
 (defun lean4-fringe-update (server processing uri)
+  "Record PROCESSING ranges for URI on SERVER and redraw them shortly."
   (lean4-with-uri-buffers server uri
     (setq lean4-fringe-data processing)
     (unless (and lean4-fringe-delay-timer

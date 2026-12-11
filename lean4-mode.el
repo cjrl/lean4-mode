@@ -10,7 +10,8 @@
 ;; Maintainer: Sebastian Ullrich <sebasti@nullri.ch>
 ;; Created: Jan 09, 2014
 ;; Keywords: languages
-;; Package-Requires: ((emacs "29.1") (magit-section "2.90.1"))
+;; Version: 1.2.0
+;; Package-Requires: ((emacs "29.1") (eglot "1.17") (magit-section "2.90.1"))
 ;; URL: https://github.com/leanprover/lean4-mode
 ;; SPDX-License-Identifier: Apache-2.0
 
@@ -41,6 +42,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'compile)
 (require 'eglot)
 (require 'lean4-eri)
 (require 'lean4-util)
@@ -52,8 +54,10 @@
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
 (defvar flymake-no-changes-timeout)
-(defvar flymake-start-on-flymake-mode nil)
-(defvar flymake-start-on-save-buffer nil)
+;; Declare without a value: giving one here would set the *global*
+;; default if flymake is not loaded yet, disabling it for other modes.
+(defvar flymake-start-on-flymake-mode)
+(defvar flymake-start-on-save-buffer)
 
 (declare-function lean-mode "ext:lean-mode")
 (declare-function flymake-proc-init-create-temp-buffer-copy "flymake-proc")
@@ -61,6 +65,7 @@
 (declare-function quail-show-key "quail")
 (declare-function tabulated-list-get-id "tabulated-list")
 (declare-function flymake--diagnostics-buffer-name "flymake")
+(declare-function ansi-color-compilation-filter "ansi-color")
 
 (defun lean4-refresh-file-dependencies ()
   "Refresh the file dependencies.
@@ -72,14 +77,32 @@ file, recompiling, and reloading all imports."
     (eglot--signal-textDocument/didClose)
     (eglot--signal-textDocument/didOpen)))
 
+(defun lean4--previous-nonblank-indentation ()
+  "Return the indentation of the closest non-blank line above point.
+Return nil if there is no such line."
+  (save-excursion
+    (beginning-of-line)
+    (when (re-search-backward "[^[:space:]\n]" nil t)
+      (current-indentation))))
+
 (defun lean4-indent-line ()
   "Lean 4 indent line function.
-If point is at the end of the current indentation, use `lean4-eri-indent';
-or if point is before that position, move it there; or do nothing, to allow
-tab completion (if configured)."
+On a blank line with point in column 0, indent to the previous
+non-blank line's indentation (see
+`lean4-indent-blank-line-like-previous').  Otherwise, if point is at
+the end of the current indentation, use `lean4-eri-indent'; or if
+point is before that position, move it there; or do nothing, to
+allow tab completion (if configured)."
   (let ((cur-column (current-column))
-        (cur-indent (current-indentation)))
-    (cond ((= cur-column cur-indent)
+        (cur-indent (current-indentation))
+        prev-indent)
+    (cond ((and lean4-indent-blank-line-like-previous
+                (= cur-column 0)
+                (save-excursion (beginning-of-line) (looking-at-p "[[:space:]]*$"))
+                (setq prev-indent (lean4--previous-nonblank-indentation))
+                (> prev-indent 0))
+           (indent-line-to prev-indent))
+          ((= cur-column cur-indent)
            (lean4-eri-indent))
           ((< cur-column cur-indent)
            (move-to-column cur-indent)))))
@@ -87,7 +110,15 @@ tab completion (if configured)."
 (define-abbrev-table 'lean4-abbrev-table
   '())
 
-(defvar lean4-mode-map (make-sparse-keymap)
+(defvar lean4-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-i") #'lean4-toggle-info)
+    (define-key map (kbd "C-c C-k") #'quail-show-key)
+    (define-key map (kbd "C-c C-d") #'lean4-refresh-file-dependencies)
+    (define-key map (kbd "C-c C-r") #'lean4-restart-server)
+    (define-key map (kbd "C-c C-b") #'lean4-lake-build)
+    (define-key map (kbd "C-c C-l") #'flymake-show-buffer-diagnostics)
+    map)
   "Keymap used in Lean mode.")
 
 (easy-menu-define lean4-mode-menu lean4-mode-map
@@ -95,8 +126,11 @@ tab completion (if configured)."
   `("Lean 4"
     ["Toggle info display"  lean4-toggle-info                  t]
     ["List of errors"       flymake-show-buffer-diagnostics flymake-mode]
-    ["Restart lean process" eglot-reconnect                    t]
-    ["Customize lean4-mode" (customize-group 'lean)            t]
+    ["Restart lean process" lean4-restart-server               t]
+    ["Refresh file dependencies" lean4-refresh-file-dependencies t]
+    ["Build project (lake build)" lean4-lake-build            t]
+    ["Fetch Mathlib cache"  lean4-lake-cache-get               t]
+    ["Customize lean4-mode" (customize-group 'lean4)           t]
     ["Show keystroke for symbol" quail-show-key            t]))
 
 (defvar lean4-idle-hook nil
@@ -130,11 +164,13 @@ run only once for each time Emacs becomes idle.")
         (run-hooks 'lean4-idle-hook)))))
 
 (defun lean4--start-idle-timer ()
+  "Start the global idle timer that refreshes the info buffer."
   (unless lean4--idle-timer
     (setq lean4--idle-timer
           (run-with-idle-timer lean4-idle-delay t #'lean4--idle-function))))
 
 (defun lean4--cancel-idle-timer ()
+  "Cancel the global idle timer."
   (when lean4--idle-timer
     (cancel-timer lean4--idle-timer)
     (setq lean4--idle-timer nil)))
@@ -148,7 +184,7 @@ run only once for each time Emacs becomes idle.")
     (lean4--cancel-idle-timer)))
 
 (cl-defmethod project-root ((project (head lake)))
-  "A pair ('lake . DIR) is a Lean 4 project whose root directory is DIR.
+  "Return the root of PROJECT, a pair (lake . DIR) whose root is DIR.
 This will allow us to use Emacs when a repo contains multiple lean packages."
   (cdr project))
 
@@ -164,6 +200,40 @@ This will allow us to use Emacs when a repo contains multiple lean packages."
 
 (defvar lean4--workspace-message-enabled nil)
 
+(defun lean4--find-root (file-name)
+  "Return the Lean 4 workspace root directory for FILE-NAME.
+Return the symbol `excluded' if FILE-NAME lies in one of
+`lean4-workspace-exclusions', and nil if it belongs to no workspace.
+See `lean4-project-find' for the search rules."
+  (let* ((normalize (lambda (dir) (abbreviate-file-name (file-truename dir))))
+         (roots (mapcar normalize lean4-workspace-roots))
+         (excls (mapcar normalize lean4-workspace-exclusions))
+         (contains (lambda (file-name list)
+                     (seq-some (lambda (f)
+                                 (file-equal-p file-name f))
+                               list)))
+         root
+         excluded)
+    ;; Search for configured roots and exclusions.
+    (let ((dir (locate-dominating-file
+                file-name
+                (lambda (file-name)
+                  (when (file-directory-p file-name)
+                    (or (funcall contains file-name roots)
+                        (setq excluded
+                              (funcall contains file-name excls))))))))
+      (if dir
+          (unless excluded
+            (setq root dir))
+        ;; Configured directory not found. Now search for a toolchain file.
+        (while-let ((dir (locate-dominating-file file-name "lean-toolchain")))
+          ;; We found a toolchain file, but maybe it belongs to a package.
+          ;; Continue looking until there are no more toolchain files.
+          (setq root dir)
+          (setq file-name (file-name-directory (directory-file-name dir))))))
+    (cond (excluded 'excluded)
+          (root root))))
+
 (defun lean4-project-find (file-name)
   "Find the workspace root directory for a Lean 4 file.
 Files under the same root directory use the same instance of
@@ -171,47 +241,31 @@ the Lean 4 language server.
 
 Look up the directory hierarchy starting from FILE-NAME for the
 first member of `lean4-workspace-roots' or
-`lean4-workspace-exclusions'. If no such directory is found,
+`lean4-workspace-exclusions'.  If no such directory is found,
 search again and use the *last* directory containing a file
-\"lean-toolchain\". If the second search fails, or if the search
+\"lean-toolchain\".  If the second search fails, or if the search
 encounters a member of `lean4-workspace-exclusions', do not start
 a language server instance."
   (when (or (bound-and-true-p eglot-lsp-context)
             lean4--workspace-message-enabled)
-    (let* ((normalize (lambda (dir) (abbreviate-file-name (file-truename dir))))
-           (roots (mapcar normalize lean4-workspace-roots))
-           (excls (mapcar normalize lean4-workspace-exclusions))
-           (contains (lambda (file-name list)
-                       (seq-some (lambda (f)
-                                   (file-equal-p file-name f))
-                                 list)))
-           root
-           excluded)
-      ;; Search for configured roots and exclusions.
-      (let ((dir (locate-dominating-file
-                  file-name
-                  (lambda (file-name)
-                    (when (file-directory-p file-name)
-                      (or (funcall contains file-name roots)
-                          (setq excluded
-                                (funcall contains file-name excls))))))))
-        (if dir
-            (unless excluded
-              (setq root dir))
-          ;; Configured directory not found. Now search for a toolchain file.
-          (while-let ((dir (locate-dominating-file file-name "lean-toolchain")))
-            ;; We found a toolchain file, but maybe it belongs to a package.
-            ;; Continue looking until there are no more toolchain files.
-            (setq root dir)
-            (setq file-name (file-name-directory (directory-file-name dir)))))
-        (if root
-            (cons 'lake root)
-          (when (and lean4--workspace-message-enabled (not excluded))
-            (message
-             "File does not belong to a workspace and no lakefile found. \
+    (let ((root (lean4--find-root file-name)))
+      (cond
+       ((stringp root) (cons 'lake root))
+       ((and lean4--workspace-message-enabled (not (eq root 'excluded)))
+        (message
+         "File does not belong to a workspace and no lakefile found. \
 Customize the variables `lean4-workspace-roots' and \
 `lean4-workspace-exclusions' to define workspaces.")
-            nil))))))
+        nil)))))
+
+(defun lean4-project-root (&optional file-name)
+  "Return the Lean workspace root for FILE-NAME, or signal a `user-error'.
+FILE-NAME defaults to the current buffer's file or `default-directory'."
+  (let* ((file-name (or file-name buffer-file-name default-directory))
+         (root (lean4--find-root file-name)))
+    (if (stringp root)
+        (expand-file-name root)
+      (user-error "Not inside a Lean project (no lean-toolchain found)"))))
 
 (add-hook 'project-find-functions #'lean4-project-find)
 
@@ -300,7 +354,7 @@ Invokes `lean4-mode-hook'."
 ;; The full original message is preserved in the DATA alist so that
 ;; eldoc can display it untruncated (see `lean4--flymake-diagnostics-eldoc').
 (defun lean4--flymake-diag-compat (args)
-  "Ensure TEXT argument to `flymake-make-diagnostic' is a single-line string.
+  "Ensure the TEXT in ARGS for `flymake-make-diagnostic' is a single line.
 If TEXT is a list (SOURCE CODE MESSAGE) as used by Eglot 1.17+, extract
 the MESSAGE element.  Replace newlines with spaces so the complete message
 is visible in `flymake-show-buffer-diagnostics', which uses
@@ -381,8 +435,17 @@ diagnostic message).  This also enables hover popups when
             #'lean4--flymake-show-buffer-diagnostics-setup)
 
 ;; Eglot init
+(defun lean4--server-command ()
+  "Return the full server command as a list of strings.
+This is `lean4-server-command', followed by \"--\" and
+`lean4-server-arguments' when the latter is non-nil."
+  (append lean4-server-command
+          (when lean4-server-arguments
+            (cons "--" lean4-server-arguments))))
+
 (defun lean4--server-class-init (&optional _interactive)
-  (list 'lean4-eglot-lsp-server "lake" "serve"))
+  "Return the Eglot contact for the Lean 4 server."
+  (cons 'lean4-eglot-lsp-server (lean4--server-command)))
 
 (setq eglot-server-programs (assq-delete-all 'lean4-mode eglot-server-programs))
 (add-to-list 'eglot-server-programs (cons 'lean4-mode #'lean4--server-class-init))
@@ -393,30 +456,50 @@ diagnostic message).  This also enables hover popups when
 (cl-defmethod eglot-handle-notification ((server lean4-eglot-lsp-server)
                                          (_method (eql $/lean/fileProgress))
                                          &key textDocument processing)
-  "Handle notification $/lean/fileProgress."
+  "Handle notification $/lean/fileProgress from SERVER.
+PROCESSING lists the ranges of TEXTDOCUMENT still being elaborated."
   (eglot--dbind ((VersionedTextDocumentIdentifier) uri) textDocument
     (lean4-fringe-update server processing uri)))
 
 ;; We call `lean4-info-buffer-refresh' and `flymake-start' from a timer
 ;; to reduce nesting of synchronous json requests, with a (short) nonzero
 ;; delay in case the server sends diagnostics excessively frequently.
-(defvar lean4--diagnostics-pending nil)
+(defvar lean4--diagnostics-pending nil
+  "List of (SERVER . URI) pairs with a diagnostics refresh scheduled.
+Bursts of notifications for the same document are coalesced into a
+single refresh; notifications for different documents are kept
+apart so none of them is dropped.")
+
+(defun lean4--sync-request-pending-p (server)
+  "Return non-nil if SERVER is waiting on a synchronous request.
+Only older jsonrpc versions (before Emacs 31) expose this; newer ones
+handle nesting themselves, so we just proceed."
+  (and (fboundp 'jsonrpc--sync-request-alist)
+       (with-no-warnings (jsonrpc--sync-request-alist server))))
+
 (defun lean4--handle-diagnostics (server uri)
-  (if (jsonrpc--sync-request-alist server)
+  "Refresh flymake and the info buffer for URI on SERVER."
+  (if (lean4--sync-request-pending-p server)
       ;; Wait another moment, jsonrpc is anxious
       (run-with-timer 0.05 nil #'lean4--handle-diagnostics server uri)
-    (setq lean4--diagnostics-pending nil)
+    (setq lean4--diagnostics-pending
+          (cl-remove (cons server uri) lean4--diagnostics-pending :test #'equal))
     (lean4-with-uri-buffers server uri
       (lean4-info-buffer-refresh)
       (flymake-start))))
+
+(defun lean4--schedule-diagnostics (server uri)
+  "Schedule a diagnostics refresh for URI on SERVER, unless one is pending."
+  (let ((key (cons server uri)))
+    (unless (member key lean4--diagnostics-pending)
+      (push key lean4--diagnostics-pending)
+      (run-with-timer 0.05 nil #'lean4--handle-diagnostics server uri))))
 
 (cl-defmethod eglot-handle-notification :after ((server lean4-eglot-lsp-server)
                                                 (_method (eql textDocument/publishDiagnostics))
                                                 &key uri &allow-other-keys)
   "Handle notification textDocument/publishDiagnostics."
-  (unless lean4--diagnostics-pending
-    (setq lean4--diagnostics-pending t)
-    (run-with-timer 0.05 nil #'lean4--handle-diagnostics server uri)))
+  (lean4--schedule-diagnostics server uri))
 
 (cl-defmethod eglot-register-capability ((_server lean4-eglot-lsp-server)
                                          (_method (eql workspace/didChangeWatchedFiles))
@@ -435,11 +518,15 @@ diagnostic message).  This also enables hover popups when
 ;; Workarounds for code actions, see
 ;;   https://debbugs.gnu.org/cgi/bugreport.cgi?bug=66552
 ;;   https://github.com/leanprover/lean4/pull/2721
+(defun lean4--lean-server-p (server)
+  "Return non-nil if SERVER is a Lean 4 Eglot server."
+  (cl-typep server 'lean4-eglot-lsp-server))
+
 (defun lean4-mode--before--eglot-read-execute-code-action (args)
-  "Before advice for eglot--read-execute-code-action for the Lean 4 server.
+  "Filter ARGS of `eglot--read-execute-code-action' for the Lean 4 server.
 For \"Try this\" quickfixes, append the new text to the title, so the user knows
 which item is which."
-  (when (eq (type-of (eglot-current-server)) 'lean4-eglot-lsp-server)
+  (when (lean4--lean-server-p (eglot-current-server))
     (dolist (action (car args))
       (eglot--dbind ((CodeAction) edit) action
         (when edit
@@ -453,10 +540,13 @@ which item is which."
             ;; search tactics (exact?, apply?, rw?) are sent as a list of code
             ;; actions with identical titles.
             (let* ((title (cl-getf action :title))
-                   (change0 (aref documentChanges 0))
-                   (edit0 (aref (cl-getf change0 :edits) 0))
-                   (newText (cl-getf edit0 :newText)))
-              (when (string= title "Apply 'Try this'")
+                   (change0 (and (> (length documentChanges) 0)
+                                 (elt documentChanges 0)))
+                   (edits (and change0 (cl-getf change0 :edits)))
+                   (edit0 (and (> (length edits) 0) (elt edits 0)))
+                   (newText (and edit0 (cl-getf edit0 :newText))))
+              (when (and (stringp newText)
+                         (equal title "Apply 'Try this'"))
                 (setf (cl-getf action :title)
                       (concat title ": " newText)))))))))
   args)
@@ -478,6 +568,106 @@ Eglot not to validate the version."
                  (when (eq (cl-getf textDocument :version) 0)
                    (setf (cl-getf textDocument :version) nil)))
                documentChanges))))))
+
+
+;;; Project commands
+
+(defun lean4-restart-server ()
+  "Restart the Lean server for the current project."
+  (interactive)
+  (if-let ((server (eglot-current-server)))
+      (eglot-reconnect server)
+    (eglot-ensure)
+    (message "Starting Lean server...")))
+
+(defconst lean4--ansi-regexp "\\(?:\e\\[[0-9;]*m\\)*"
+  "Matches any run of ANSI color escapes, which Lake emits.")
+
+(defconst lean4-compilation-error-regexp-alist-alist
+  ;; Columns reported by Lean are 0-based; compile.el expects 1-based.
+  `((lean4-prefixed
+     ;; Lake: "error: ./Foo/Bar.lean:12:4: message"
+     ,(concat "^" lean4--ansi-regexp
+              "\\(?:error\\|\\(warning\\)\\|\\(info\\)\\):" lean4--ansi-regexp " "
+              "\\(?:\\./\\)*\\([^ \e\n:][^\e\n:]*\\.lean\\):\\([0-9]+\\):\\([0-9]+\\)")
+     3 4 ,(lambda () (1+ (string-to-number (match-string 5)))) (1 . 2))
+    (lean4-suffixed
+     ;; lean: "Foo/Bar.lean:12:4: error: message"
+     ,(concat "^\\(?:\\./\\)*\\([^ \e\n:][^\e\n:]*\\.lean\\):\\([0-9]+\\):\\([0-9]+\\): "
+              lean4--ansi-regexp "\\(?:error\\|\\(warning\\)\\|\\(info\\)\\)")
+     1 2 ,(lambda () (1+ (string-to-number (match-string 3)))) (4 . 5)))
+  "Compilation error regexps for messages from `lake' and `lean'.")
+
+(defun lean4--compilation-start (command name)
+  "Run COMMAND with `compilation-start' in a buffer called NAME.
+ANSI colors from Lake are rendered rather than shown as escapes.
+Return the compilation buffer."
+  (require 'ansi-color)
+  (let ((buf (compilation-start command nil (lambda (_) name))))
+    (with-current-buffer buf
+      (add-hook 'compilation-filter-hook #'ansi-color-compilation-filter nil t))
+    buf))
+
+(defun lean4--setup-compilation-regexps ()
+  "Teach `compile' how to parse Lean and Lake messages."
+  (dolist (entry lean4-compilation-error-regexp-alist-alist)
+    (setf (alist-get (car entry) compilation-error-regexp-alist-alist)
+          (cdr entry))
+    (add-to-list 'compilation-error-regexp-alist (car entry))))
+
+(lean4--setup-compilation-regexps)
+
+(defcustom lean4-lake-build-command "lake build"
+  "Command run by `lean4-lake-build'."
+  :type 'string
+  :group 'lean4)
+
+(defun lean4-lake-build (&optional arg)
+  "Run `lean4-lake-build-command' in the current Lean project root.
+With prefix ARG, edit the command before running it."
+  (interactive "P")
+  (let* ((default-directory (lean4-project-root))
+         (command (if arg
+                      (read-shell-command "Build command: " lean4-lake-build-command)
+                    lean4-lake-build-command)))
+    (save-some-buffers (not compilation-ask-about-save))
+    (lean4--compilation-start
+     command (format "*lake build: %s*"
+                     (file-name-nondirectory (directory-file-name default-directory))))))
+
+(defun lean4--project-lean-buffers (root)
+  "Return the live `lean4-mode' buffers visiting files under ROOT."
+  (seq-filter (lambda (buf)
+                (with-current-buffer buf
+                  (and (derived-mode-p 'lean4-mode)
+                       buffer-file-name
+                       (file-in-directory-p buffer-file-name root))))
+              (buffer-list)))
+
+(defun lean4-lake-cache-get ()
+  "Download the Mathlib build cache for the current project.
+Stop this project's Lean server first (the server holds the
+.olean files open), run \"lake exe cache get\", and start the
+server again when the download succeeds.  Servers for other
+projects are left alone."
+  (interactive)
+  (let* ((root (lean4-project-root))
+         (default-directory root))
+    (dolist (server (seq-uniq
+                     (delq nil (mapcar (lambda (buf)
+                                         (with-current-buffer buf
+                                           (eglot-current-server)))
+                                       (lean4--project-lean-buffers root)))))
+      (ignore-errors (eglot-shutdown server)))
+    (with-current-buffer
+        (lean4--compilation-start "lake exe cache get" "*lake cache get*")
+      (add-hook 'compilation-finish-functions
+                (lambda (_buf status)
+                  (when (string-prefix-p "finished" status)
+                    (dolist (buf (lean4--project-lean-buffers root))
+                      (with-current-buffer buf (eglot-ensure)))
+                    (message "Mathlib cache ready; Lean server restarting.")))
+                nil t))))
 
 (provide 'lean4-mode)
 ;;; lean4-mode.el ends here

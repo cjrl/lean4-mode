@@ -1,0 +1,202 @@
+;;; lean4-integration-test.el --- End-to-end tests with a real Lean server -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; These tests create a tiny Lake project in a temporary directory,
+;; open it in `lean4-mode', and talk to a real `lake serve'.  They are
+;; skipped when `lake' is not on PATH.  Run with `make integration'.
+;;
+;; The toolchain is taken from LEAN4_TEST_TOOLCHAIN, or else from the
+;; version of `lean' on PATH, so no download is needed locally.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'lean4-mode)
+
+(defconst lean4-itest-timeout 60
+  "Seconds to wait for the Lean server before failing.")
+
+(defconst lean4-itest-source "\
+theorem and_swap (p q : Prop) (hp : p) (hq : q) : q ∧ p := by
+  constructor
+  · exact hq
+  · exact hp
+
+#check Nat.succ
+
+def broken : Nat := undefinedThing
+"
+  "Contents of the test project's Demo.lean.")
+
+(defvar lean4-itest--project nil
+  "Directory of the shared test project, created on first use.")
+
+(defun lean4-itest--toolchain ()
+  "Return the toolchain string for the test project."
+  (or (getenv "LEAN4_TEST_TOOLCHAIN")
+      (with-temp-buffer
+        (call-process "lean" nil t nil "--version")
+        (goto-char (point-min))
+        (when (re-search-forward "version \\([0-9][^ ,]*\\)" nil t)
+          (concat "leanprover/lean4:v" (match-string 1))))))
+
+(defun lean4-itest--project ()
+  "Return the shared test project directory, creating it if needed."
+  (unless lean4-itest--project
+    (let ((dir (file-name-as-directory (make-temp-file "lean4-itest-" t))))
+      (with-temp-file (expand-file-name "lean-toolchain" dir)
+        (insert (lean4-itest--toolchain) "\n"))
+      (with-temp-file (expand-file-name "lakefile.toml" dir)
+        (insert "name = \"demo\"\ndefaultTargets = [\"Demo\"]\n\n"
+                "[[lean_lib]]\nname = \"Demo\"\n"))
+      (with-temp-file (expand-file-name "Demo.lean" dir)
+        (insert lean4-itest-source))
+      (add-hook 'kill-emacs-hook (lambda () (delete-directory dir t)))
+      (setq lean4-itest--project dir)))
+  lean4-itest--project)
+
+(defun lean4-itest--wait-until (pred what)
+  "Process events until PRED returns non-nil; fail naming WHAT on timeout."
+  (let ((deadline (+ (float-time) lean4-itest-timeout))
+        result)
+    (while (and (not (setq result (funcall pred)))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.1))
+    (or result (ert-fail (format "Timed out waiting for %s" what)))))
+
+(defmacro lean4-itest-with-demo (&rest body)
+  "Visit Demo.lean with a connected Lean server and run BODY there."
+  (declare (indent 0) (debug (body)))
+  `(progn
+     (skip-unless (executable-find "lake"))
+     (let* ((file (expand-file-name "Demo.lean" (lean4-itest--project)))
+            (buf (find-file-noselect file)))
+       (unwind-protect
+           (with-current-buffer buf
+             (set-window-buffer (selected-window) buf)
+             ;; `eglot-ensure' connects from `post-command-hook', which
+             ;; never runs in batch mode.
+             (run-hooks 'post-command-hook)
+             (lean4-itest--wait-until #'eglot-current-server "server connection")
+             (lean4-itest--wait-until
+              (lambda () (seq-some #'lean4-itest--error-p (flymake-diagnostics)))
+              "diagnostics")
+             ,@body)
+         (let ((server (with-current-buffer buf (eglot-current-server))))
+           (kill-buffer buf)
+           (when server
+             (let ((inhibit-message t))
+               (ignore-errors (eglot-shutdown server)))))))))
+
+(defun lean4-itest--error-p (diag)
+  "Return non-nil if flymake diagnostic DIAG is an error."
+  (memq (flymake-diagnostic-type diag) '(:error eglot-error)))
+
+(defun lean4-itest--goto (string)
+  "Move point to the start of the first STRING in the buffer."
+  (goto-char (point-min))
+  (search-forward string)
+  (goto-char (match-beginning 0)))
+
+(defun lean4-itest--goal-buffer-text ()
+  "Return the text of the info buffer, or nil if it is empty."
+  (when-let ((buf (get-buffer lean4-info-buffer-name)))
+    (with-current-buffer buf
+      (let ((s (buffer-substring-no-properties (point-min) (point-max))))
+        (unless (string-empty-p s) s)))))
+
+(ert-deftest lean4-itest-diagnostics ()
+  (lean4-itest-with-demo
+    (let* ((diags (flymake-diagnostics))
+           (error (seq-find #'lean4-itest--error-p diags))
+           (info (seq-find (lambda (d) (string-match-p "Nat.succ" (flymake-diagnostic-text d)))
+                           diags)))
+      (should error)
+      (should (string-match-p "undefinedThing" (flymake-diagnostic-text error)))
+      (should (= (line-number-at-pos (flymake-diagnostic-beg error)) 8))
+      ;; The #check output is reported, on one line, in full.
+      (should info)
+      (should-not (string-search "\n" (flymake-diagnostic-text info))))))
+
+(ert-deftest lean4-itest-plain-goals ()
+  (lean4-itest-with-demo
+    (let ((lean4-info-plain t)
+          (lean4-info-refresh-even-if-invisible t))
+      (lean4-ensure-info-buffer lean4-info-buffer-name)
+      (lean4-itest--goto "exact hq")
+      (with-current-buffer lean4-info-buffer-name
+        (let ((inhibit-read-only t)) (erase-buffer)))
+      (lean4-info-buffer-refresh)
+      (let ((text (lean4-itest--wait-until #'lean4-itest--goal-buffer-text "plain goals")))
+        (should (string-match-p "hq : q" text))
+        (should (string-match-p "⊢ q" text))))))
+
+(ert-deftest lean4-itest-widget-goals-reuse-rpc-session ()
+  (lean4-itest-with-demo
+    (let ((lean4-info-plain nil)
+          (lean4-info-refresh-even-if-invisible t)
+          (connects 0)
+          (count-connects nil))
+      (setq count-connects (lambda (_server method &rest _)
+                            (when (eq method :$/lean/rpc/connect)
+                              (cl-incf connects))))
+      (lean4--rpc-reset)
+      (advice-add 'jsonrpc-request :before count-connects)
+      (unwind-protect
+          (progn
+            (lean4-ensure-info-buffer lean4-info-buffer-name)
+            (dolist (target '("exact hq" "exact hp" "constructor"))
+              (lean4-itest--goto target)
+              (with-current-buffer lean4-info-buffer-name
+                (let ((inhibit-read-only t)) (erase-buffer)))
+              (lean4-info-buffer-refresh)
+              (lean4-itest--wait-until #'lean4-itest--goal-buffer-text
+                                       (format "widget goals at %s" target)))
+            (should (string-match-p "⊢ q ∧ p" (lean4-itest--goal-buffer-text)))
+            ;; Three refreshes in one file share a single RPC session.
+            (should (= connects 1)))
+        (advice-remove 'jsonrpc-request count-connects)))))
+
+(ert-deftest lean4-itest-server-arguments-reach-lean ()
+  (let ((lean4-server-arguments '("-M" "4096")))
+    (lean4-itest-with-demo
+      (let ((command (process-command (jsonrpc--process (eglot-current-server)))))
+        (should (equal (last command 3) '("--" "-M" "4096")))))))
+
+(ert-deftest lean4-itest-lake-build-errors-are-navigable ()
+  (skip-unless (executable-find "lake"))
+  (let* ((default-directory (lean4-itest--project))
+         (lean4-lake-build-command "lake build")
+         (compilation-buffer nil)
+         (done nil))
+    (cl-letf (((symbol-function 'save-some-buffers) #'ignore))
+      (with-temp-buffer
+        (setq buffer-file-name (expand-file-name "Demo.lean" default-directory))
+        (setq compilation-buffer (lean4-lake-build))
+        (setq buffer-file-name nil)))
+    (with-current-buffer compilation-buffer
+      (add-hook 'compilation-finish-functions (lambda (&rest _) (setq done t)) nil t))
+    (lean4-itest--wait-until (lambda () done) "lake build")
+    (with-current-buffer compilation-buffer
+      (goto-char (point-min))
+      ;; Skip the info message from #check; find the first real error.
+      (let (msg)
+        (while (progn (compilation-next-error 1)
+                      (setq msg (get-text-property (point) 'compilation-message))
+                      (/= (compilation--message->type msg) 2)))
+        (should (string-match-p "undefinedThing"
+                                (buffer-substring (point) (line-end-position))))
+      (let* ((loc (compilation--message->loc msg)))
+        (should (equal (file-name-nondirectory
+                        (caar (compilation--loc->file-struct loc)))
+                       "Demo.lean"))
+        (should (= (compilation--loc->line loc) 8))
+        ;; Lean's 0-based column 20 is compile.el's 1-based column 21:
+        ;; the start of "undefinedThing".
+        (should (= (compilation--loc->col loc) 21)))))
+    (kill-buffer compilation-buffer)))
+
+(provide 'lean4-integration-test)
+;;; lean4-integration-test.el ends here

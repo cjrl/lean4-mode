@@ -89,7 +89,7 @@ First remove all space and newline characters."
   (lambda (x) `((,(concat prefix (car x)) . ,(cdr x)))))
 
 (defun lean4-input-prefix (prefix)
-  "Only keep pairs whose key sequence starts with PREFIX."
+  "Keep only pairs with a key sequence beginning with PREFIX."
   (lambda (x)
     (if (equal (substring (car x) 0 (length prefix)) prefix)
         (list x))))
@@ -118,7 +118,7 @@ SS should be a list of strings."
        ,(cdr x)))))
 
 (defun lean4-input-drop-prefix (prefix)
-  "Only keep pairs whose key sequence starts with PREFIX.
+  "Keep only pairs with a key sequence beginning with PREFIX.
 This prefix is dropped."
   (lean4-input-compose
    (lean4-input-drop-beginning (length prefix))
@@ -303,3 +303,4 @@ Suitable for use in the :set field of `defcustom'."
   (lean4-input-setup))
 
 (provide 'lean4-input)
+;;; lean4-input.el ends here

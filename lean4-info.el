@@ -48,7 +48,7 @@
   "Helper mode for Lean 4 info buffer.
 This mode is only used in temporary buffers, for fontification."
   :syntax-table lean4-syntax-table
-  :group 'lean
+  :group 'lean4
   (set (make-local-variable 'font-lock-defaults) lean4-info-font-lock-defaults))
 
 (declare-function lean4--idle-invalidate "lean4-mode")
@@ -102,30 +102,53 @@ The buffer is supposed to be the *Lean Goal* buffer."
 (defvar lean4-info--term-goal nil)
 
 (defun lean4-info--diagnostics ()
+  "Return the LSP diagnostics of the current buffer, in order."
   (nreverse
    (cl-loop for diag in (flymake-diagnostics)
             when (cdr (assoc 'eglot-lsp-diag (flymake-diagnostic-data diag)))
             collect it)))
 
 (defun lean4-info--diagnostic-start (diagnostic)
+  "Return the 0-based start line of DIAGNOSTIC."
   (eglot--dbind ((Range) start) (cl-getf diagnostic :fullRange)
     (eglot--dbind ((Position) line) start
       line)))
 
 (defun lean4-info--diagnostic-end (diagnostic)
+  "Return the 0-based end line of DIAGNOSTIC."
   (eglot--dbind ((Range) end) (cl-getf diagnostic :fullRange)
     (eglot--dbind ((Position) line) end
       line)))
 
+(defvar lean4-info--fontify-buffer nil
+  "Hidden buffer reused by `lean4-info--fontify-string'.")
+
+(defun lean4-info--get-fontify-buffer ()
+  "Return the hidden fontification buffer, creating it if needed.
+The buffer is set up once with `lean4-info-mode', with mode hooks
+suppressed.  Running `prog-mode-hook' (company, yasnippet, ...) for
+every goal on every refresh is the main cost otherwise."
+  (unless (buffer-live-p lean4-info--fontify-buffer)
+    (setq lean4-info--fontify-buffer
+          (generate-new-buffer " *lean4-info-fontify*" t))
+    (with-current-buffer lean4-info--fontify-buffer
+      (delay-mode-hooks (lean4-info-mode))
+      (font-lock-set-defaults)
+      (buffer-disable-undo)))
+  lean4-info--fontify-buffer)
+
 (defun lean4-info--fontify-string (s)
-  (with-temp-buffer
-    (lean4-info-mode)
-    (insert s)
-    (font-lock-ensure)
-    (buffer-string)))
+  "Return S fontified as Lean info text."
+  (with-current-buffer (lean4-info--get-fontify-buffer)
+    (let ((inhibit-read-only t)
+          (inhibit-modification-hooks t))
+      (erase-buffer)
+      (insert s)
+      (font-lock-fontify-region (point-min) (point-max))
+      (buffer-string))))
 
 (defun lean4-mk-message-section (value caption errors)
-  "Add a section with caption CAPTION and contents ERRORS."
+  "Add a section of type VALUE with caption CAPTION and contents ERRORS."
   (when errors
     (magit-insert-section (magit-section value)
       (magit-insert-heading caption)
@@ -143,6 +166,8 @@ The buffer is supposed to be the *Lean Goal* buffer."
                             "\n")))))))))))
 
 (defmacro lean4-info--split (head tail predicate)
+  "Split list HEAD at the first element failing PREDICATE.
+HEAD keeps the elements before it; TAIL gets the rest."
   (declare (indent 2)
            (debug (symbolp symbolp form)))
   (let ((previous (make-symbol "previous")))
@@ -156,6 +181,7 @@ The buffer is supposed to be the *Lean Goal* buffer."
          (setq ,head nil)))))
 
 (defun lean4-info-buffer-redisplay ()
+  "Redraw the info buffer from the last goals and diagnostics."
   (let ((inhibit-message t)
         (inhibit-read-only t))
     (when (lean4-info-buffer-active lean4-info-buffer-name)
@@ -217,26 +243,59 @@ an experimental feature that requires further testing."
 (defvar lean4--rpc-sessionId nil)
 (defvar lean4--rpc-timer nil)
 
+(defvar lean4--rpc-uri nil
+  "URI of the document `lean4--rpc-sessionId' belongs to.")
+
+(defun lean4--rpc-reset ()
+  "Forget the current RPC session."
+  (setq lean4--rpc-server nil
+        lean4--rpc-uri nil
+        lean4--rpc-textDocument nil
+        lean4--rpc-position nil
+        lean4--rpc-sessionId nil))
+
 (defun lean4--rpc-connect (&optional buf)
-  "Initiate an rpc connection.
-This sets the variables lean4--rpc-*."
+  "Make sure an RPC session for BUF exists, and record the current position.
+This sets the variables lean4--rpc-*.  A session is reused for as
+long as the server and document stay the same, so the (synchronous)
+connect request is only sent when switching files or after the
+server restarts, not on every refresh."
   (unless buf (setq buf (current-buffer)))
   (with-current-buffer buf
-    (let*
-        ((server (eglot-current-server))
-         (textdoc-pos (eglot--TextDocumentPositionParams))
-         (uri (plist-get (plist-get textdoc-pos :textDocument) :uri))
-         (response (jsonrpc-request server :$/lean/rpc/connect `(:uri ,uri)))
-         (sessionId (plist-get response :sessionId)))
-      (setq lean4--rpc-server server)
-      (setq lean4--rpc-textDocument (plist-get textdoc-pos :textDocument))
-      (setq lean4--rpc-position (plist-get textdoc-pos :position))
-      (setq lean4--rpc-sessionId sessionId)
+    (let* ((server (eglot-current-server))
+           (textdoc-pos (eglot--TextDocumentPositionParams))
+           (textdoc (plist-get textdoc-pos :textDocument))
+           (uri (plist-get textdoc :uri)))
+      (unless (and lean4--rpc-sessionId
+                   (eq server lean4--rpc-server)
+                   (equal uri lean4--rpc-uri))
+        (let ((response (jsonrpc-request server :$/lean/rpc/connect `(:uri ,uri))))
+          (setq lean4--rpc-server server
+                lean4--rpc-uri uri
+                lean4--rpc-sessionId (plist-get response :sessionId))))
+      (setq lean4--rpc-textDocument textdoc
+            lean4--rpc-position (plist-get textdoc-pos :position))
       (unless lean4--rpc-timer
         (setq lean4--rpc-timer
               (run-with-timer 0 5 #'lean4-info--rpc-keepalive))))))
 
+(defconst lean4--rpc-needs-reconnect -32900
+  "JSON-RPC error code the Lean server uses for an expired RPC session.")
+
+(defun lean4--rpc-error-handler (buf)
+  "Return an RPC error handler that reconnects and refreshes BUF if needed."
+  (lambda (err)
+    (when (eql (plist-get err :code) lean4--rpc-needs-reconnect)
+      (lean4--rpc-reset)
+      (when (buffer-live-p buf)
+        (run-with-timer 0 nil
+                        (lambda ()
+                          (when (buffer-live-p buf)
+                            (with-current-buffer buf
+                              (lean4-info-buffer-refresh)))))))))
+
 (defun lean4-info--rpc-keepalive ()
+  "Keep the current RPC session alive, or forget it if that fails."
   (when lean4--rpc-server
     (condition-case nil
         (jsonrpc-notify lean4--rpc-server :$/lean/rpc/keepAlive
@@ -244,10 +303,7 @@ This sets the variables lean4--rpc-*."
                                :sessionId ,lean4--rpc-sessionId))
       (error (cancel-timer lean4--rpc-timer)
              (setq lean4--rpc-timer nil)
-             (setq lean4--rpc-server nil)
-             (setq lean4--rpc-textDocument nil)
-             (setq lean4--rpc-position nil)
-             (setq lean4--rpc-sessionId nil)))))
+             (lean4--rpc-reset)))))
 
 (defun lean4-info-parse-goal (goal)
   "Parse GOAL into propertized string."
@@ -349,8 +405,8 @@ PS is a list of tag IDs."
                    :textDocument ,lean4--rpc-textDocument
                    :position ,lean4--rpc-position
                    :params (:textDocument ,lean4--rpc-textDocument
-                                          :position ,lean4--rpc-position
-                                          ))
+                                          :position ,lean4--rpc-position))
+         :error-fn (lean4--rpc-error-handler buf)
          :success-fn
          (lambda (result)
            (setq goals (when result
@@ -364,8 +420,8 @@ PS is a list of tag IDs."
                    :textDocument ,lean4--rpc-textDocument
                    :position ,lean4--rpc-position
                    :params (:textDocument ,lean4--rpc-textDocument
-                                          :position ,lean4--rpc-position
-                                          ))
+                                          :position ,lean4--rpc-position))
+         :error-fn (lean4--rpc-error-handler buf)
          :success-fn
          (lambda (result)
            (setq term-goal (when result (lean4-info-parse-goal result)))

@@ -37,7 +37,7 @@
   :link '(url-link :tag "Github"  "https://github.com/leanprover/lean4"))
 
 (defcustom lean4-delete-trailing-whitespace nil
-  "Automatically delete trailing shitespace.
+  "Automatically delete trailing whitespace.
 Set this variable to true to automatically delete trailing
 whitespace when a buffer is loaded from a file or when it is
 written."
@@ -69,6 +69,28 @@ outside a project will default to that mode."
   "Honour requests from the server to watch for file modifications.
 This is disabled by default because the server wants to watch \"**/*.ilean\",
 and in many cases there are too many directories to watch each individually."
+  :type 'boolean)
+
+(defcustom lean4-server-command '("lake" "serve")
+  "Command used to start the Lean 4 language server.
+The first element is the program, the rest are its arguments.
+Extra arguments for the Lean server itself go in
+`lean4-server-arguments'."
+  :type '(repeat string))
+
+(defcustom lean4-server-arguments nil
+  "Extra arguments passed through to the Lean server.
+They are appended to `lean4-server-command' after a \"--\"
+separator, which `lake serve' forwards to the Lean server.  For
+example, (\"-M\" \"16384\" \"-j\" \"8\") sets a 16 GB memory limit and
+eight worker threads."
+  :type '(repeat string))
+
+(defcustom lean4-indent-blank-line-like-previous t
+  "When non-nil, TAB on a blank line jumps to the previous line's indentation.
+This applies only when point is in column 0 of a line containing
+nothing but whitespace.  Further presses of TAB cycle through the
+usual indentation points (see `lean4-eri-indent')."
   :type 'boolean)
 
 (provide 'lean4-settings)
