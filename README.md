@@ -5,6 +5,8 @@ friction-free defaults.
 What this fork adds
 ===================
 
+See [CHANGELOG.md](CHANGELOG.md) for the full list of changes.
+
 * **Faster goal display.** The info buffer no longer spins up a fresh
   major mode (and your whole `prog-mode-hook`) for every goal on every
   refresh, and widget mode (`lean4-info-plain nil`) reuses one RPC session

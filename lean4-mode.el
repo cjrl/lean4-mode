@@ -10,7 +10,7 @@
 ;; Maintainer: Sebastian Ullrich <sebasti@nullri.ch>
 ;; Created: Jan 09, 2014
 ;; Keywords: languages
-;; Version: 1.2.0
+;; Version: 1.3.0
 ;; Package-Requires: ((emacs "29.1") (eglot "1.17") (magit-section "2.90.1"))
 ;; URL: https://github.com/leanprover/lean4-mode
 ;; SPDX-License-Identifier: Apache-2.0
