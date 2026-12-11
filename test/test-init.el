@@ -18,7 +18,12 @@
     (file-name-directory (or load-file-name buffer-file-name))))
   "Root directory of the lean4-mode checkout.")
 
-(setq package-user-dir (expand-file-name ".deps/elpa" lean4-test-root)
+(setq package-user-dir (let ((dir (getenv "LEAN4_TEST_DEPS_DIR")))
+                         ;; Point this at another package dir to test against
+                         ;; other dependency versions (e.g. the newest Eglot).
+                         (if (and dir (not (string-empty-p dir)))
+                             dir
+                           (expand-file-name ".deps/elpa" lean4-test-root)))
       package-archives '(("gnu" . "https://elpa.gnu.org/packages/")
                          ("nongnu" . "https://elpa.nongnu.org/nongnu/")
                          ("melpa" . "https://melpa.org/packages/")))

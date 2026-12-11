@@ -91,8 +91,11 @@ def broken : Nat := undefinedThing
                (ignore-errors (eglot-shutdown server)))))))))
 
 (defun lean4-itest--error-p (diag)
-  "Return non-nil if flymake diagnostic DIAG is an error."
-  (memq (flymake-diagnostic-type diag) '(:error eglot-error)))
+  "Return non-nil if flymake diagnostic DIAG is an error.
+Check the LSP severity the server sent: Eglot's Flymake type symbols
+differ between versions (`eglot-error', `refactor-error', ...)."
+  (eql 1 (plist-get (alist-get 'eglot-lsp-diag (flymake-diagnostic-data diag))
+                    :severity)))
 
 (defun lean4-itest--goto (string)
   "Move point to the start of the first STRING in the buffer."
