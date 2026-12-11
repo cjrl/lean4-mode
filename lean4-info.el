@@ -68,7 +68,9 @@ Also choose settings used for the *Lean Goal* buffer."
       (eldoc-mode)
       ;; M-. (and evil's gd) on a goal subterm jumps to its definition.
       (add-hook 'xref-backend-functions #'lean4-info-xref-backend nil t)
-      (set-input-method "Lean")
+      (when (eq lean4-input-method 'quail)
+        (require 'lean4-input)
+        (set-input-method "Lean"))
       (set-syntax-table lean4-syntax-table)
       (setq buffer-read-only t))))
 

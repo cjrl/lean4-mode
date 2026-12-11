@@ -144,7 +144,7 @@ diagnostics, and whether any diagnostic reports stale imports."
 ;;;; Goals accomplished
 
 (defun lean4-markers-update-goals-accomplished ()
-  "Redraw the fringe check marks of finished proofs in this buffer."
+  "Redraw the fringe check mark of each finished proof in this buffer."
   (mapc #'delete-overlay lean4-markers--overlays)
   (setq lean4-markers--overlays nil)
   (when lean4-show-goals-accomplished

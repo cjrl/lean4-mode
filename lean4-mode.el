@@ -51,6 +51,7 @@
 (require 'lean4-info)
 (require 'lean4-fringe)
 (require 'lean4-markers)
+(require 'lean4-abbrev)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -108,13 +109,35 @@ allow tab completion (if configured)."
           ((< cur-column cur-indent)
            (move-to-column cur-indent)))))
 
+(defun lean4-describe-input ()
+  "Show how to type the symbol at point."
+  (interactive)
+  (if (eq lean4-input-method 'quail)
+      (quail-show-key)
+    (lean4-describe-char)))
+
+(defun lean4-indent-region (start end)
+  "Indent the region from START to END.
+Lean has no canonical indentation that could be recomputed line by
+line, and `lean4-indent-line' cycles between candidate positions, so
+re-indenting a region (evil's `=' operator, `indent-region') would
+shuffle lines.  Instead, only clear whitespace from blank lines."
+  (save-excursion
+    (let ((end (copy-marker end)))
+      (goto-char start)
+      (while (and (< (point) end) (not (eobp)))
+        (when (looking-at "[ \t]+$")
+          (delete-region (match-beginning 0) (match-end 0)))
+        (forward-line 1))
+      (set-marker end nil))))
+
 (define-abbrev-table 'lean4-abbrev-table
   '())
 
 (defvar lean4-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c C-i") #'lean4-toggle-info)
-    (define-key map (kbd "C-c C-k") #'quail-show-key)
+    (define-key map (kbd "C-c C-k") #'lean4-describe-input)
     (define-key map (kbd "C-c C-d") #'lean4-refresh-file-dependencies)
     (define-key map (kbd "C-c C-r") #'lean4-restart-server)
     (define-key map (kbd "C-c C-b") #'lean4-lake-build)
@@ -132,7 +155,7 @@ allow tab completion (if configured)."
     ["Build project (lake build)" lean4-lake-build            t]
     ["Fetch Mathlib cache"  lean4-lake-cache-get               t]
     ["Customize lean4-mode" (customize-group 'lean4)           t]
-    ["Show keystroke for symbol" quail-show-key            t]))
+    ["Show keystroke for symbol" lean4-describe-input      t]))
 
 (defvar lean4-idle-hook nil
   "Functions to run after Emacs has idled.
@@ -288,9 +311,12 @@ Invokes `lean4-mode-hook'."
   (set (make-local-variable 'comment-use-syntax) t)
   (set (make-local-variable 'font-lock-defaults) lean4-font-lock-defaults)
   (set (make-local-variable 'indent-tabs-mode) nil)
-  (require 'lean4-input)
-  (set-input-method "Lean")
+  (pcase lean4-input-method
+    ('abbrev (lean4-abbrev-mode 1))
+    ('quail (require 'lean4-input)
+            (set-input-method "Lean")))
   (setq-local indent-line-function 'lean4-indent-line)
+  (setq-local indent-region-function #'lean4-indent-region)
   ;; Inhibit flymake from starting automatically. Since diagnostics
   ;; are updated only by the language server, we call `flymake-start'
   ;; on their receipt.

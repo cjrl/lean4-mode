@@ -215,7 +215,8 @@ no language server is started."
           (unwind-protect
               (with-current-buffer buf
                 (should (derived-mode-p 'lean4-mode))
-                (should (equal current-input-method "Lean"))
+                (should lean4-abbrev-mode)
+                (should-not current-input-method)
                 (should (= ensured 0)))
             (kill-buffer buf)))))))
 
@@ -711,6 +712,205 @@ no language server is started."
         (lean4-markers-record nil t)
         (lean4-markers-update-stale-imports)
         (should (= restarts 2))))))
+
+;;;; Abbreviations (VS Code style input)
+
+(defun lean4-test-type (keys)
+  "Type KEYS as if each character were a separate command."
+  (dolist (c (string-to-list keys))
+    (let ((last-command-event c)
+          (this-command 'self-insert-command))
+      (if (eq c ?\d)
+          (delete-char -1)
+        (self-insert-command 1 c))
+      (run-hooks 'post-command-hook))))
+
+(defmacro lean4-test-typing (&rest body)
+  "Run BODY in an empty `lean4-mode' buffer with abbreviations on."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (let ((lean4-mode-hook nil)
+           (lean4-input-method 'abbrev)
+           (lean4-abbrev-eager t))
+       (lean4-mode)
+       ,@body)))
+
+(ert-deftest lean4-test-abbrev-eager-replacement ()
+  (lean4-test-typing
+    (lean4-test-type "\\alpha")
+    (should (equal (buffer-string) "α"))
+    (lean4-test-type "x")
+    (should (equal (buffer-string) "αx"))
+    (should (eobp))))
+
+(ert-deftest lean4-test-abbrev-ambiguous-waits-for-delimiter ()
+  (lean4-test-typing
+    (lean4-test-type "\\to")
+    ;; \to could still become \to_s etc.
+    (should (equal (buffer-string) "\\to"))
+    (lean4-test-type " x")
+    (should (equal (buffer-string) "→ x"))))
+
+(ert-deftest lean4-test-abbrev-common-symbols ()
+  (dolist (case '(("\\N " . "ℕ ") ("\\R " . "ℝ ") ("\\forall " . "∀ ")
+                  ("\\exists " . "∃ ") ("\\le " . "≤ ") ("\\ne " . "≠ ")
+                  ("\\and " . "∧ ") ("\\<) " . "⟨) ") ("\\x " . "× ")
+                  ("\\sub " . "⊆ ") ("\\in " . "∈ ") ("\\comp " . "∘ ")
+                  ("\\l " . "← ") ("\\-> " . "→ ") ("\\^2 " . "² ")))
+    (lean4-test-typing
+      (lean4-test-type (car case))
+      (should (equal (cons (car case) (buffer-string)) case)))))
+
+(ert-deftest lean4-test-abbrev-back-to-back ()
+  (lean4-test-typing
+    (lean4-test-type "\\a\\b ")
+    (should (equal (buffer-string) "αβ "))))
+
+(ert-deftest lean4-test-abbrev-literal-backslash ()
+  (lean4-test-typing
+    (lean4-test-type "\\\\")
+    (should (equal (buffer-string) "\\"))
+    (lean4-test-type "x")
+    (should (equal (buffer-string) "\\x"))))
+
+(ert-deftest lean4-test-abbrev-unknown-left-alone ()
+  (lean4-test-typing
+    (lean4-test-type "\\qqqq rest")
+    (should (equal (buffer-string) "\\qqqq rest"))))
+
+(ert-deftest lean4-test-abbrev-not-in-strings ()
+  (lean4-test-typing
+    (lean4-test-type "def s := \"a\\n")
+    (should (equal (buffer-string) "def s := \"a\\n"))))
+
+(ert-deftest lean4-test-abbrev-in-comments ()
+  (lean4-test-typing
+    (lean4-test-type "-- \\alpha")
+    (should (equal (buffer-string) "-- α"))))
+
+(ert-deftest lean4-test-abbrev-backspace-cancels ()
+  (lean4-test-typing
+    (lean4-test-type "\\al\d\d\d")
+    (should (equal (buffer-string) ""))
+    (should-not (lean4-abbrev--active-p))
+    (lean4-test-type "x")
+    (should (equal (buffer-string) "x"))))
+
+(ert-deftest lean4-test-abbrev-moving-away-finishes ()
+  (lean4-test-typing
+    (lean4-test-type "a \\to")
+    (goto-char (point-min))
+    (run-hooks 'post-command-hook)
+    (should (equal (buffer-string) "a →"))
+    (should (bobp))))
+
+(ert-deftest lean4-test-abbrev-leaving-evil-insert-finishes ()
+  (lean4-test-typing
+    (lean4-test-type "\\to")
+    (run-hooks 'evil-insert-state-exit-hook)
+    (should (equal (buffer-string) "→"))))
+
+(ert-deftest lean4-test-abbrev-never-touches-input-method-function ()
+  (lean4-test-typing
+    (should-not current-input-method)
+    (should (eq input-method-function (default-value 'input-method-function)))))
+
+(ert-deftest lean4-test-abbrev-not-eager-option ()
+  (lean4-test-typing
+    (let ((lean4-abbrev-eager nil))
+      (lean4-test-type "\\alpha")
+      (should (equal (buffer-string) "\\alpha"))
+      (lean4-test-type " ")
+      (should (equal (buffer-string) "α ")))))
+
+(ert-deftest lean4-test-abbrev-completion-at-point ()
+  (lean4-test-typing
+    (lean4-test-type "x \\alp")
+    (let* ((capf (lean4-abbrev-completion-at-point))
+           (start (nth 0 capf)) (end (nth 1 capf))
+           (table (nth 2 capf))
+           (props (nthcdr 3 capf))
+           (cands (all-completions (buffer-substring start end) table)))
+      (should (equal (buffer-substring start end) "\\alp"))
+      (should (member "\\alpha" cands))
+      (should (equal (funcall (plist-get props :annotation-function) "\\alpha") " α"))
+      ;; Simulate choosing the candidate.
+      (delete-region start end)
+      (goto-char start)
+      (insert "\\alpha")
+      (funcall (plist-get props :exit-function) "\\alpha" 'finished)
+      (should (equal (buffer-string) "x α")))))
+
+(ert-deftest lean4-test-abbrev-capf-ignores-plain-words ()
+  (lean4-test-typing
+    (lean4-test-type "theorem foo")
+    (should-not (lean4-abbrev-completion-at-point))))
+
+(ert-deftest lean4-test-abbrev-user-abbreviations ()
+  (unwind-protect
+      (let ((lean4-abbrev-user-abbreviations '(("qedd" . "∎"))))
+        (lean4-abbrev-reload)
+        (lean4-test-typing
+          (lean4-test-type "\\qedd")
+          (should (equal (buffer-string) "∎"))))
+    (lean4-abbrev-reload)))
+
+(ert-deftest lean4-test-abbrev-pairs-put-point-inside ()
+  (lean4-test-typing
+    (lean4-test-type "\\<>")
+    (should (equal (buffer-string) "⟨⟩"))
+    (should (looking-at "⟩"))
+    (lean4-test-type "a, b")
+    (should (equal (buffer-string) "⟨a, b⟩"))))
+
+(ert-deftest lean4-test-abbrev-pair-carries-ending-char-inside ()
+  (unwind-protect
+      (let ((lean4-abbrev-user-abbreviations '(("<" . "⟨$CURSOR⟩"))))
+        (lean4-abbrev-reload)
+        (lean4-test-typing
+          ;; \< is ambiguous (\<<, \<=, ...), so the x ends it and goes inside.
+          (lean4-test-type "\\<x")
+          (should (equal (buffer-string) "⟨x⟩"))
+          (should (looking-at "⟩"))
+          (erase-buffer)
+          ;; A pair inside a pair.
+          (lean4-test-type "\\<\\<y")
+          (should (equal (buffer-string) "⟨⟨y⟩⟩"))))
+    (lean4-abbrev-reload)))
+
+(ert-deftest lean4-test-abbrev-pair-not-entered-after-moving-away ()
+  "Finishing a pending pair because point moved away keeps point where it went."
+  (lean4-test-typing
+    (let ((lean4-abbrev-eager nil))
+      (insert "start ")
+      (lean4-test-type "\\norm")
+      (should (lean4-abbrev--active-p))
+      (goto-char (point-min))
+      (run-hooks 'post-command-hook)
+      (should (equal (buffer-string) "start ‖‖"))
+      (should (bobp)))))
+
+(ert-deftest lean4-test-describe-char ()
+  (lean4-test-typing
+    (insert "ℕ")
+    (let ((msg (lean4-describe-char (point-min))))
+      (should (string-match-p "\\\\N\\b" msg)))))
+
+(ert-deftest lean4-test-quail-input-method-still-available ()
+  (with-temp-buffer
+    (let ((lean4-mode-hook nil)
+          (lean4-input-method 'quail))
+      (lean4-mode)
+      (should (equal current-input-method "Lean"))
+      (should-not lean4-abbrev-mode))))
+
+;;;; Region indentation (evil's = operator)
+
+(ert-deftest lean4-test-indent-region-keeps-code ()
+  (lean4-test-with-buffer "theorem a : True := by\n  trivial\n   \ntheorem b : True := by\n    trivial\n"
+    (indent-region (point-min) (point-max))
+    (should (equal (buffer-string)
+                   "theorem a : True := by\n  trivial\n\ntheorem b : True := by\n    trivial\n"))))
 
 ;;;; Fringe
 

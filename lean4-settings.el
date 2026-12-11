@@ -93,5 +93,15 @@ nothing but whitespace.  Further presses of TAB cycle through the
 usual indentation points (see `lean4-eri-indent')."
   :type 'boolean)
 
+(defcustom lean4-input-method 'abbrev
+  "How \\alpha-style abbreviations are turned into Unicode symbols.
+`abbrev' (the default) replaces them as you type, like the VS Code
+extension, without an input method, so it works with evil, key-chord
+and completion frameworks (see `lean4-abbrev-mode').  `quail' uses the
+classic \"Lean\" Quail input method.  nil disables both."
+  :type '(choice (const :tag "VS Code style abbreviations" abbrev)
+                 (const :tag "Quail input method" quail)
+                 (const :tag "None" nil)))
+
 (provide 'lean4-settings)
 ;;; lean4-settings.el ends here

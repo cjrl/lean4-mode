@@ -34,6 +34,20 @@ What this fork adds
 * **Stale imports.** When a dependency changes, a header line offers to
   rebuild the file's imports (or set `lean4-stale-imports-action` to
   `restart` to do it automatically).
+* **VS Code style Unicode input.** `\alpha` becomes `α` as you type, using
+  the VS Code abbreviation table: unambiguous abbreviations are replaced
+  at once, ambiguous ones (`\to` vs `\to_s`) when you type a character
+  that ends them or move away. `\<>`, `\norm`, ... insert pairs with
+  point inside, and you can add your own (`lean4-abbrev-user-abbreviations`,
+  `$CURSOR` marks point). There is no input method involved, so it works
+  with evil, key-chord and company; `\al…` completions with their
+  symbols come through `completion-at-point`. `C-c C-k` shows how to type
+  the symbol at point. Set `lean4-input-method` to `quail` for the old
+  input method.
+* **Evil friendly.** Leaving insert state finishes a pending abbreviation;
+  `gd` works in the goal buffer; and `=` no longer reshuffles code (Lean
+  has no canonical indentation, so region indentation only cleans blank
+  lines).
 * **Default key bindings** under `C-c C-...` (see below).
 * **Fixes:** no longer clobbers Flymake's global auto-start setting;
   compatible with Emacs 31's jsonrpc; robust "Try this" code-action
@@ -119,7 +133,7 @@ Key Bindings and Commands
 | Key                | Function                                   |
 |--------------------|--------------------------------------------|
 | <kbd>C-c C-i</kbd> | toggle goal/messages buffer                |
-| <kbd>C-c C-k</kbd> | show keystroke for symbol at point         |
+| <kbd>C-c C-k</kbd> | show how to type the symbol at point       |
 | <kbd>C-c C-d</kbd> | refresh file dependencies (re-elaborate)   |
 | <kbd>C-c C-r</kbd> | restart the Lean server                    |
 | <kbd>C-c C-b</kbd> | `lake build` (with <kbd>C-u</kbd>: edit command) |
