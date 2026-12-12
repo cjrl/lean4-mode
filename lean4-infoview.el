@@ -95,6 +95,15 @@ version's `dist.integrity' (shown by \"npm view @leanprover/infoview@VERSION\"),
 or to nil to skip the check."
   :type '(choice string (const nil)))
 
+(defvar lean4-infoview-debug nil
+  "When non-nil, log the messages between Emacs and the infoview page.")
+
+(defun lean4-infoview--log (format-string &rest args)
+  "Log FORMAT-STRING with ARGS when `lean4-infoview-debug' is on."
+  (when lean4-infoview-debug
+    (let ((text (apply #'format format-string args)))
+      (message "lean4-infoview: %s" (truncate-string-to-width text 300)))))
+
 (defcustom lean4-infoview-cursor-delay 0.05
   "Seconds of idle time before the infoview follows point."
   :type 'number)
@@ -214,6 +223,8 @@ JSON null becomes nil and false becomes :json-false, as in jsonrpc."
 
 (defun lean4-infoview--send (id message)
   "Send MESSAGE (a plist) to the page with ID."
+  (lean4-infoview--log "-> %s %s %s" id (plist-get message :type)
+                       (or (plist-get message :method) (plist-get message :id)))
   (when-let* ((proc (plist-get (lean4-infoview--client id) :events)))
     (when (process-live-p proc)
       (process-send-string
@@ -322,6 +333,7 @@ JSON null becomes nil and false becomes :json-false, as in jsonrpc."
       (`("GET" . "/events")
        (let ((id (and query (string-match "client=\\([^&]+\\)" query)
                       (match-string 1 query))))
+         (lean4-infoview--log "events stream opened by %s" id)
          (process-send-string
           proc (concat "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                        "Cache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
@@ -475,6 +487,7 @@ ERR is a jsonrpc error plist or a Lisp error condition."
          (method (plist-get message :method))
          (args (append (plist-get message :args) nil))
          (raw-args (append (gethash "args" raw) nil)))
+    (lean4-infoview--log "<- %s %s %s" id method call-id)
     (unless (lean4-infoview--client id)
       (puthash id (list :ready nil) lean4-infoview--clients))
     (condition-case err
@@ -542,7 +555,11 @@ ERR is a jsonrpc error plist or a Lisp error condition."
           (_ (lean4-infoview--reply id call-id nil
                                     (list :code -32601
                                           :message (format "Unknown method %s" method)))))
-      (error (lean4-infoview--reply id call-id nil (lean4-infoview--error-object err))))))
+      (error
+       ;; Never fail silently: a lost reply or initialization leaves the
+       ;; page waiting forever.
+       (message "lean4-infoview: %s failed: %s" method (error-message-string err))
+       (lean4-infoview--reply id call-id nil (lean4-infoview--error-object err))))))
 
 (defun lean4-infoview--edit-uri (wedit)
   "Return the URI of a document edited by the WorkspaceEdit WEDIT, or nil."

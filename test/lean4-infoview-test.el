@@ -71,6 +71,7 @@ WHAT describes the condition in failure messages."
 
 (defun lean4-ivtest--setup ()
   "Start Lean, the infoview server and the browser, once."
+  (setq lean4-infoview-debug t)          ; trace the bridge in test output
   (unless (and lean4-ivtest--driver (process-live-p lean4-ivtest--driver))
     (setq lean4-infoview-directory
           (expand-file-name "lean4-infoview-test/" temporary-file-directory))
