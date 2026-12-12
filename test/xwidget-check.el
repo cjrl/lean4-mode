@@ -69,13 +69,18 @@
           (xwc-wait (lambda () (flymake-diagnostics)) 60)
           (lean4-itest--goto "exact hq")
           (lean4-infoview-open))
-        (let* ((buf (get-buffer lean4-infoview-buffer-name))
+        (let* ((buf (lean4-infoview-xwidget-buffer))
                (win (and buf (get-buffer-window buf)))
                (xw (and buf (with-current-buffer buf (xwidget-webkit-current-session)))))
           (xwc-check "infoview shown in an xwidget side window"
                      (and win (window-parameter win 'window-side) xw)
                      (list buf win xw))
           (xwc-check "source window kept" (get-buffer-window src))
+          (xwc-check "buffer keeps its name after the page loads"
+                     (progn (xwc-wait (lambda () (> (length (lean4-infoview--ready-clients)) 0)) 60)
+                            (sit-for 1)
+                            (equal (buffer-name buf) lean4-infoview-buffer-name))
+                     (buffer-name buf))
           (xwc-check "keys mode on in the infoview buffer"
                      (buffer-local-value 'lean4-infoview-keys-mode buf))
           (with-current-buffer buf
@@ -124,7 +129,9 @@
           (xwc-check "gd opens the definition in Emacs"
                      (xwc-wait (lambda () (get-buffer "Prelude.lean")) 30))))
     (error (xwc-check "no errors" nil err)))
-  (lean4-infoview-stop)
+  (let ((buf (lean4-infoview-xwidget-buffer)))
+    (lean4-infoview-stop)
+    (xwc-check "stopping closes the infoview buffer" (not (buffer-live-p buf))))
   (with-temp-file xwc-report
     (insert (mapconcat #'identity (reverse xwc-lines) "\n") "\n"
             (if (zerop xwc-failures) "All xwidget checks passed.\n"

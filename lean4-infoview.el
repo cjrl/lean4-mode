@@ -191,6 +191,9 @@ session ids).")
 (defvar lean4-infoview--config nil
   "The infoview configuration (a plist), or nil for the defaults.")
 
+(defvar lean4-infoview--xwidget-buffer nil
+  "The xwidget buffer showing the infoview, if any.")
+
 (defvar lean4-infoview--browser nil
   "The browser process showing the infoview, if we started one.")
 
@@ -828,6 +831,12 @@ CONNECTION, METHOD and PARAMS are those of `jsonrpc-notify'."
   (interactive)
   (when (process-live-p lean4-infoview--browser)
     (delete-process lean4-infoview--browser))
+  (when-let* ((buf (lean4-infoview-xwidget-buffer)))
+    (setq lean4-infoview--xwidget-buffer nil)
+    (dolist (win (get-buffer-window-list buf nil t))
+      (ignore-errors (delete-window win)))
+    (let ((kill-buffer-query-functions nil))
+      (kill-buffer buf)))
   (maphash (lambda (_ state)
              (when (process-live-p (plist-get state :events))
                (delete-process (plist-get state :events))))
@@ -870,12 +879,18 @@ CONNECTION, METHOD and PARAMS are those of `jsonrpc-notify'."
 (defvar lean4-infoview-buffer-name "*Lean Infoview*"
   "Name of the xwidget buffer showing the infoview.")
 
+(defvar xwidget-webkit-buffer-name-format)
+
+(defun lean4-infoview-xwidget-buffer ()
+  "Return the live xwidget buffer showing the infoview, or nil."
+  (and (buffer-live-p lean4-infoview--xwidget-buffer) lean4-infoview--xwidget-buffer))
+
 (defun lean4-infoview--show-xwidget (url)
   "Show URL in an xwidget buffer in a side window.
 An infoview buffer that is already open is reused (and reloaded)."
   (require 'xwidget)
-  (let ((buf (get-buffer lean4-infoview-buffer-name)))
-    (if (and buf (buffer-live-p buf))
+  (let ((buf (lean4-infoview-xwidget-buffer)))
+    (if buf
         (with-current-buffer buf (xwidget-webkit-goto-url url))
       ;; `xwidget-webkit-browse-url' shows its buffer in the selected
       ;; window; create it without touching the user's windows.
@@ -883,8 +898,12 @@ An infoview buffer that is already open is reused (and reloaded)."
         (xwidget-webkit-browse-url url t)
         (setq buf (current-buffer))
         (with-current-buffer buf
+          ;; Xwidget renames its buffer after the page title on every
+          ;; load; keep our name.
+          (setq-local xwidget-webkit-buffer-name-format lean4-infoview-buffer-name)
           (rename-buffer lean4-infoview-buffer-name t)
-          (lean4-infoview-keys-mode 1))))
+          (lean4-infoview-keys-mode 1)))
+      (setq lean4-infoview--xwidget-buffer buf))
     (display-buffer-in-side-window buf '((side . right) (window-width . 0.4)))
     buf))
 
