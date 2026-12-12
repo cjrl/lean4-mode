@@ -56,6 +56,7 @@
 (declare-function xwidget-webkit-browse-url "xwidget")
 (declare-function xwidget-webkit-execute-script "xwidget")
 (declare-function xwidget-webkit-current-session "xwidget")
+(declare-function xwidget-webkit-goto-url "xwidget")
 (defvar lean4-fringe-data)
 (defvar lean4-markers--raw)
 (defvar lean4-markers--version)
@@ -846,17 +847,22 @@ CONNECTION, METHOD and PARAMS are those of `jsonrpc-notify'."
   "Name of the xwidget buffer showing the infoview.")
 
 (defun lean4-infoview--show-xwidget (url)
-  "Show URL in an xwidget buffer in a side window."
+  "Show URL in an xwidget buffer in a side window.
+An infoview buffer that is already open is reused (and reloaded)."
   (require 'xwidget)
-  (let ((origin (selected-window)))
-    (xwidget-webkit-browse-url url t)
-    (let ((buf (current-buffer)))
-      (with-current-buffer buf
-        (rename-buffer lean4-infoview-buffer-name t)
-        (when (fboundp 'lean4-infoview-keys-mode) (lean4-infoview-keys-mode 1)))
-      (delete-window (get-buffer-window buf))
-      (display-buffer-in-side-window buf '((side . right) (window-width . 0.4)))
-      (select-window origin))))
+  (let ((buf (get-buffer lean4-infoview-buffer-name)))
+    (if (and buf (buffer-live-p buf))
+        (with-current-buffer buf (xwidget-webkit-goto-url url))
+      ;; `xwidget-webkit-browse-url' shows its buffer in the selected
+      ;; window; create it without touching the user's windows.
+      (save-window-excursion
+        (xwidget-webkit-browse-url url t)
+        (setq buf (current-buffer))
+        (with-current-buffer buf
+          (rename-buffer lean4-infoview-buffer-name t)
+          (lean4-infoview-keys-mode 1))))
+    (display-buffer-in-side-window buf '((side . right) (window-width . 0.4)))
+    buf))
 
 (defun lean4-infoview-open ()
   "Show the Lean infoview, as in VS Code, for the current Lean buffer."
