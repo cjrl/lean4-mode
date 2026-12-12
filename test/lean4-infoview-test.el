@@ -1,0 +1,217 @@
+;;; lean4-infoview-test.el --- End-to-end tests of the hosted infoview -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; These tests run the real Lean server, the real @leanprover/infoview in
+;; headless Chrome (driven by test/infoview-driver.mjs over the DevTools
+;; protocol) and lean4-infoview.el in between.  They are skipped when
+;; lake, node or Chrome is missing.  Run with `make infoview'.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'lean4-integration-test)
+(require 'lean4-infoview)
+
+(defconst lean4-ivtest-chrome
+  (seq-find #'executable-find '("google-chrome" "google-chrome-stable" "chromium" "chromium-browser"))
+  "Chrome binary for the tests, or nil.")
+
+(defvar lean4-ivtest--driver nil)
+(defvar lean4-ivtest--lines nil)
+(defvar lean4-ivtest--buffer nil)
+
+(defun lean4-ivtest--available-p ()
+  "Return non-nil if lake, node and Chrome are available."
+  (and (executable-find "lake") (executable-find "node") lean4-ivtest-chrome))
+
+(defun lean4-ivtest--read (seconds)
+  "Read the driver's next reply, waiting up to SECONDS."
+  (let ((deadline (+ (float-time) seconds)))
+    (while (and (null lean4-ivtest--lines) (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (when-let* ((line (pop lean4-ivtest--lines)))
+      (json-parse-string line :object-type 'plist :false-object nil :null-object nil))))
+
+(defun lean4-ivtest--command (cmd &rest args)
+  "Send the driver command CMD with ARGS and return its reply."
+  (process-send-string lean4-ivtest--driver
+                       (concat (json-serialize (append (list :cmd cmd) args)) "\n"))
+  (or (lean4-ivtest--read 120) (ert-fail "No reply from the browser driver")))
+
+(defun lean4-ivtest-eval (code)
+  "Evaluate the JavaScript CODE in the page and return its value."
+  (let ((reply (lean4-ivtest--command "eval" :code code)))
+    (unless (plist-get reply :ok) (ert-fail (format "eval failed: %S" reply)))
+    (plist-get reply :value)))
+
+(defun lean4-ivtest-wait-for (code &optional what)
+  "Wait until the JavaScript CODE is truthy in the page; return its value.
+WHAT describes the condition in failure messages."
+  (let ((reply (lean4-ivtest--command "waitFor" :code code :timeout 60000)))
+    (unless (plist-get reply :ok)
+      (ert-fail (format "Timed out waiting for %s; page text: %S" (or what code)
+                        (lean4-ivtest-eval "leanKeys.text().slice(0, 2000)"))))
+    (plist-get reply :value)))
+
+(defun lean4-ivtest-key (&rest keys)
+  "Press KEYS (strings like \"j\" or \"Escape\") in the page."
+  (dolist (key keys)
+    (lean4-ivtest-eval
+     (format "document.dispatchEvent(new KeyboardEvent('keydown', {key: %s, bubbles: true})), true"
+             (json-serialize key)))))
+
+(defun lean4-ivtest--setup ()
+  "Start Lean, the infoview server and the browser, once."
+  (unless (and lean4-ivtest--driver (process-live-p lean4-ivtest--driver))
+    (setq lean4-infoview-directory
+          (expand-file-name "lean4-infoview-test/" temporary-file-directory))
+    (let* ((file (expand-file-name "Demo.lean" (lean4-itest--project)))
+           (buf (find-file-noselect file)))
+      (setq lean4-ivtest--buffer buf)
+      (with-current-buffer buf
+        (set-window-buffer (selected-window) buf)
+        (run-hooks 'post-command-hook)
+        (lean4-itest--wait-until #'eglot-current-server "server connection")
+        (lean4-itest--wait-until (lambda () (seq-some #'lean4-itest--error-p (flymake-diagnostics)))
+                                 "diagnostics")
+        (lean4-itest--goto "exact hq")
+        (let ((url (lean4-infoview-start)))
+          (setq lean4-ivtest--lines nil
+                lean4-ivtest--driver
+                (make-process
+                 :name "infoview-driver" :connection-type 'pipe :noquery t
+                 :command (list "node" (expand-file-name "test/infoview-driver.mjs" lean4-test-root)
+                                url lean4-ivtest-chrome)
+                 :stderr (get-buffer-create " *infoview-driver-stderr*")
+                 :filter (lambda (_proc string)
+                           (setq lean4-ivtest--lines
+                                 (append lean4-ivtest--lines (split-string string "\n" t))))))
+          (unless (plist-get (lean4-ivtest--read 60) :ready)
+            (ert-fail "The browser driver did not start"))
+          (lean4-ivtest-wait-for "leanKeys.text().includes('⊢')" "the first goals"))))
+    (add-hook 'kill-emacs-hook
+              (lambda ()
+                (when (process-live-p lean4-ivtest--driver)
+                  (ignore-errors (process-send-string lean4-ivtest--driver "{\"cmd\":\"quit\"}\n"))
+                  (sleep-for 0.2)
+                  (delete-process lean4-ivtest--driver))
+                (lean4-infoview-stop)))))
+
+(defmacro lean4-ivtest-with-infoview (&rest body)
+  "Run BODY in the Lean buffer, with the infoview up."
+  (declare (indent 0) (debug (body)))
+  `(progn
+     (skip-unless (lean4-ivtest--available-p))
+     (lean4-ivtest--setup)
+     (with-current-buffer lean4-ivtest--buffer
+       (set-window-buffer (selected-window) lean4-ivtest--buffer)
+       ;; Leave the page without hovers from an earlier test.
+       (lean4-ivtest-eval "(async () => { while (leanKeys.depth() > 0) await leanKeys.close(); return true })()")
+       ,@body)))
+
+(defun lean4-ivtest-move-to (string)
+  "Move point to STRING in the Lean buffer and tell the infoview."
+  (lean4-itest--goto string)
+  (lean4-infoview-send-cursor))
+
+(defun lean4-ivtest-select (text)
+  "Put the keyboard cursor on the outermost term reading TEXT."
+  (should (lean4-ivtest-eval
+           (format "(() => { leanKeys.first(); for (let i = 0; i < 200; i++) {
+                       if (leanKeys.current() === %s) return true; leanKeys.next() }
+                     return false })()"
+                   (json-serialize text)))))
+
+;;;; Tests
+
+(ert-deftest lean4-ivtest-goals-follow-the-cursor ()
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact hq")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('hq : q') && leanKeys.text().includes('⊢ q')"
+                           "the goals at exact hq")
+    (lean4-ivtest-move-to "exact h2")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('h2 : b = c')" "the goals at exact h2")))
+
+(ert-deftest lean4-ivtest-messages-at-the-cursor ()
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "undefinedThing")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('undefinedThing')" "the error message")))
+
+(ert-deftest lean4-ivtest-recursive-hover-from-the-keyboard ()
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact hq")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('hq : q')")
+    (lean4-ivtest-select "q")
+    (lean4-ivtest-key "K")
+    (lean4-ivtest-wait-for "leanKeys.depth() === 1" "the first hover")
+    (should (string-match-p "q : Prop" (lean4-ivtest-eval "document.querySelector('.tooltip').innerText.replace(/\\u00a0/g, ' ')")))
+    ;; Inside the hover, K again opens a hover of `Prop'.
+    (should (equal (lean4-ivtest-eval "leanKeys.current()") "Prop"))
+    (lean4-ivtest-key "K")
+    (lean4-ivtest-wait-for "leanKeys.depth() === 2" "the nested hover")
+    (should (string-match-p "Prop : Type"
+                            (lean4-ivtest-eval "[...document.querySelectorAll('.tooltip')].pop().innerText.replace(/\\u00a0/g, ' ')")))
+    (lean4-ivtest-key "q")
+    (lean4-ivtest-wait-for "leanKeys.depth() < 2" "closing the nested hover")
+    (lean4-ivtest-key "Escape")
+    (lean4-ivtest-wait-for "leanKeys.depth() === 0" "closing all hovers")))
+
+(ert-deftest lean4-ivtest-emacs-commands-drive-the-page ()
+  "The commands the xwidget keymap uses reach the page."
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact hq")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('hq : q')")
+    (lean4-ivtest-select "q")
+    (lean4-infoview-hover)
+    (lean4-ivtest-wait-for "leanKeys.depth() === 1" "a hover opened from Emacs")
+    (lean4-infoview-close-hover)
+    (lean4-ivtest-wait-for "leanKeys.depth() === 0" "the hover closed from Emacs")
+    (lean4-infoview-first)
+    (lean4-infoview-next)
+    (lean4-ivtest-wait-for "leanKeys.current() !== undefined" "a term selected from Emacs")))
+
+(ert-deftest lean4-ivtest-goto-definition ()
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact h2")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('h2 : b = c')")
+    (lean4-ivtest-select "Nat")
+    (lean4-ivtest-key "g" "d")
+    (lean4-itest--wait-until
+     (lambda () (seq-find (lambda (b) (equal (buffer-name b) "Prelude.lean")) (buffer-list)))
+     "Emacs to open the definition of Nat")
+    (with-current-buffer "Prelude.lean"
+      (should (looking-at-p "Nat")))
+    (kill-buffer "Prelude.lean")))
+
+(ert-deftest lean4-ivtest-copy ()
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact h2")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('h2 : b = c')")
+    (lean4-ivtest-select "b = c")
+    (let ((kill-ring nil))
+      (lean4-ivtest-key "y")
+      (lean4-itest--wait-until (lambda () (car kill-ring)) "the copy")
+      (should (equal (car kill-ring) "b = c")))))
+
+(ert-deftest lean4-ivtest-try-this-inserts-into-the-buffer ()
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact?")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('Try this')" "the Try this suggestion")
+    ;; The [apply] button is a widget the server sends with the message.
+    (lean4-ivtest-wait-for "[...document.querySelectorAll('*')].some(e => e.children.length === 0 && e.textContent.trim() === '[apply]')"
+                           "the [apply] widget")
+    (lean4-ivtest-eval "(() => { const e = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && e.textContent.trim() === '[apply]'); e.click(); return true })()")
+    (lean4-itest--wait-until (lambda () (not (save-excursion (goto-char (point-min))
+                                                             (search-forward "exact?" nil t))))
+                             "the suggestion to replace exact?")
+    (should (save-excursion (goto-char (point-min)) (re-search-forward "exact .*h" nil t)))
+    ;; Put the file back for the other tests.
+    (goto-char (point-min))
+    (re-search-forward "^  exact .*h.*$")
+    (replace-match "  exact?")
+    (set-buffer-modified-p nil)))
+
+(provide 'lean4-infoview-test)
+;;; lean4-infoview-test.el ends here

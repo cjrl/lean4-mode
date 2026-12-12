@@ -1,0 +1,97 @@
+// Drive a headless Chrome showing the infoview, for lean4-infoview tests.
+//
+// Usage: node infoview-driver.mjs URL [CHROME]
+// Reads one JSON command per line on stdin and prints one JSON reply per
+// line on stdout:
+//   {"cmd":"eval","code":"..."}                -> {"ok":true,"value":...}
+//   {"cmd":"waitFor","code":"...","timeout":ms} -> waits until CODE is truthy
+//   {"cmd":"quit"}
+// Browser console messages and exceptions go to stderr.
+
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+const [url, chrome = 'google-chrome'] = process.argv.slice(2)
+const profile = mkdtempSync(join(tmpdir(), 'lean4-infoview-chrome-'))
+const browser = spawn(chrome, [
+    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=900,900', url,
+], { stdio: ['ignore', 'ignore', 'ignore'] })
+
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+function cleanup() {
+    try { browser.kill('SIGKILL') } catch {}
+    try { rmSync(profile, { recursive: true, force: true }) } catch {}
+}
+process.on('exit', cleanup)
+
+async function connect() {
+    const portFile = join(profile, 'DevToolsActivePort')
+    for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50)
+    const port = readFileSync(portFile, 'utf8').split('\n')[0]
+    for (let i = 0; i < 100; i++) {
+        const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+        const page = pages.find(p => p.type === 'page' && p.url.startsWith(url))
+        if (page) return new WebSocket(page.webSocketDebuggerUrl)
+        await sleep(50)
+    }
+    throw new Error('page not found')
+}
+
+const ws = await connect()
+await new Promise(r => ws.addEventListener('open', r, { once: true }))
+let nextId = 1
+const waiting = new Map()
+ws.addEventListener('message', e => {
+    const msg = JSON.parse(e.data)
+    if (msg.id && waiting.has(msg.id)) {
+        waiting.get(msg.id)(msg)
+        waiting.delete(msg.id)
+    } else if (msg.method === 'Runtime.consoleAPICalled') {
+        process.stderr.write(`[console.${msg.params.type}] ` +
+            msg.params.args.map(a => a.value ?? a.description).join(' ') + '\n')
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+        process.stderr.write(`[exception] ${JSON.stringify(msg.params.exceptionDetails)}\n`)
+    }
+})
+function cdp(method, params = {}) {
+    const id = nextId++
+    ws.send(JSON.stringify({ id, method, params }))
+    return new Promise(r => waiting.set(id, r))
+}
+await cdp('Runtime.enable')
+
+async function evaluate(code) {
+    const r = await cdp('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true })
+    if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? 'error')
+    return r.result?.result?.value
+}
+
+const reply = obj => process.stdout.write(JSON.stringify(obj) + '\n')
+reply({ ok: true, ready: true })
+
+for await (const line of createInterface({ input: process.stdin })) {
+    if (!line.trim()) continue
+    const command = JSON.parse(line)
+    try {
+        if (command.cmd === 'quit') break
+        if (command.cmd === 'eval') {
+            reply({ ok: true, value: await evaluate(command.code) })
+        } else if (command.cmd === 'waitFor') {
+            const deadline = Date.now() + (command.timeout ?? 30000)
+            let value
+            while (!(value = await evaluate(command.code).catch(() => undefined)) && Date.now() < deadline)
+                await sleep(100)
+            reply(value ? { ok: true, value } : { ok: false, error: 'timeout', code: command.code })
+        } else {
+            reply({ ok: false, error: `unknown command ${command.cmd}` })
+        }
+    } catch (err) {
+        reply({ ok: false, error: String(err) })
+    }
+}
+cleanup()
+process.exit(0)

@@ -1337,6 +1337,175 @@ no language server is started."
       (should (= eglot-send-changes-idle-time 0.1)))
     (should (= (default-value 'eglot-send-changes-idle-time) 0.5))))
 
+;;;; Infoview bridge (no browser)
+
+(require 'lean4-infoview)
+
+(defmacro lean4-test-with-infoview-server (&rest body)
+  "Run BODY with the infoview server on a fake package; bind `url'."
+  (declare (indent 0))
+  `(lean4-test-with-temp-dir dir
+     (lean4-test-touch dir "package-0.15.0/dist/loader.production.min.js"
+                       "package-0.15.0/dist/index.css")
+     (with-temp-file (expand-file-name "package-0.15.0/dist/index.css" dir)
+       (insert "body{}"))
+     (let ((lean4-infoview-directory dir)
+           (lean4-infoview-package-version "0.15.0"))
+       (unwind-protect
+           (let ((url (lean4-infoview-start)))
+             (ignore url)
+             ,@body)
+         (lean4-infoview-stop)))))
+
+(defun lean4-test-http (url method path &optional body)
+  "Send an HTTP request to the server at URL; return (STATUS . BODY)."
+  (let* ((port (string-to-number (car (last (split-string (string-trim-right url "/") ":")))))
+         (response "")
+         (proc (make-network-process :name "test-http" :host "127.0.0.1" :service port
+                                     :coding 'binary :noquery t
+                                     :filter (lambda (_ s) (setq response (concat response s))))))
+    (process-send-string
+     proc (concat method " " path " HTTP/1.1\r\nHost: x\r\n"
+                  (if body (format "Content-Type: application/json\r\nContent-Length: %d\r\n"
+                                   (string-bytes body))
+                    "")
+                  "\r\n" (or body "")))
+    (let ((deadline (+ (float-time) 5)))
+      (while (and (process-live-p proc) (< (float-time) deadline))
+        (accept-process-output nil 0.05)))
+    (delete-process proc)
+    (cons (and (string-match "\\`HTTP/1.1 \\([0-9]+\\)" response)
+               (string-to-number (match-string 1 response)))
+          (decode-coding-string
+           (substring response (+ 4 (or (string-search "\r\n\r\n" response) -4))) 'utf-8))))
+
+(ert-deftest lean4-test-infoview-serves-page-and-files ()
+  (lean4-test-with-infoview-server
+    (let ((page (lean4-test-http url "GET" "/")))
+      (should (= (car page) 200))
+      (should (string-match-p "/host/client.js" (cdr page)))
+      (should (string-match-p "--vscode-editor-background" (cdr page))))
+    (should (equal (lean4-test-http url "GET" "/dist/index.css") '(200 . "body{}")))
+    (should (= (car (lean4-test-http url "GET" "/host/client.js")) 200))
+    (should (= (car (lean4-test-http url "GET" "/host/keys.js")) 200))
+    ;; Nothing outside the package directories is served.
+    (with-temp-file (expand-file-name "secret.txt" lean4-infoview-directory) (insert "secret"))
+    (should (= (car (lean4-test-http url "GET" "/dist/../../secret.txt")) 404))
+    (should (= (car (lean4-test-http url "GET" "/dist/%2e%2e/%2e%2e/secret.txt")) 404))
+    (should (= (car (lean4-test-http url "GET" "/host/../../../../../../etc/passwd")) 404))
+    ;; A ".." that stays inside is fine.
+    (should (= (car (lean4-test-http url "GET" "/dist/../dist/index.css")) 200))
+    (should (= (car (lean4-test-http url "GET" "/nope")) 404))))
+
+(defmacro lean4-test-with-fake-page (&rest body)
+  "Run BODY with a ready fake page \"p\" whose messages are collected in `sent'."
+  (declare (indent 0))
+  `(let ((sent nil)
+         (lean4-infoview--clients (make-hash-table :test #'equal)))
+     (puthash "p" (list :ready t) lean4-infoview--clients)
+     (cl-letf (((symbol-function 'lean4-infoview--send)
+                (lambda (id message) (push (cons id message) sent))))
+       ,@body)))
+
+(defun lean4-test-page-call (method &rest args)
+  "Simulate the fake page calling EditorApi METHOD with ARGS (id 1)."
+  (lean4-infoview--handle-call
+   (json-serialize (list :client "p" :id 1 :method method :args (vconcat args)))))
+
+(ert-deftest lean4-test-infoview-insert-text ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-touch dir "A.lean")
+    (let* ((file (expand-file-name "A.lean" dir))
+           (buf (find-file-noselect file))
+           (uri (eglot-path-to-uri file)))
+      (unwind-protect
+          (lean4-test-with-fake-page
+            (with-current-buffer buf
+              (insert "theorem t : True := by\n    trivial\n"))
+            (cl-letf (((symbol-function 'lean4-infoview--uri-buffer) (lambda (_) buf)))
+              ;; "above": on its own line(s) above, with the line's indentation.
+              (lean4-test-page-call "insertText" "skip\nskip" "above"
+                                    (list :textDocument (list :uri uri)
+                                          :position (list :line 1 :character 4)))
+              (should (equal (with-current-buffer buf (buffer-string))
+                             "theorem t : True := by\n    skip\n    skip\n    trivial\n"))
+              ;; "here": exactly at the position.
+              (lean4-test-page-call "insertText" "X" "here"
+                                    (list :textDocument (list :uri uri)
+                                          :position (list :line 0 :character 0)))
+              (should (string-prefix-p "Xtheorem" (with-current-buffer buf (buffer-string))))
+              (should (equal (cdr (car sent)) '(:type "reply" :id 1 :result nil)))))
+        (with-current-buffer buf (set-buffer-modified-p nil))
+        (kill-buffer buf)))))
+
+(ert-deftest lean4-test-infoview-persistent-state-and-errors ()
+  (lean4-test-with-fake-page
+    (let ((lean4-infoview--persistent-state (make-hash-table :test #'equal)))
+      (lean4-test-page-call "readPersistentState" "infoview" "k")
+      (should (equal (cdr (pop sent)) '(:type "reply" :id 1 :result nil)))
+      (lean4-test-page-call "savePersistentState" "infoview" "k" (list :a 1))
+      (pop sent)
+      (lean4-test-page-call "readPersistentState" "infoview" "k")
+      (let ((value (plist-get (plist-get (cdr (pop sent)) :result) :value)))
+        (should (equal (gethash "a" value) 1)))
+      (lean4-test-page-call "deletePersistentState" "infoview" "k")
+      (pop sent)
+      (lean4-test-page-call "readPersistentState" "infoview" "k")
+      (should (equal (cdr (pop sent)) '(:type "reply" :id 1 :result nil)))
+      (lean4-test-page-call "noSuchMethod")
+      (should (equal (plist-get (plist-get (cdr (pop sent)) :error) :code) -32601)))))
+
+(ert-deftest lean4-test-infoview-requests-keep-empty-objects ()
+  "`{}' in the page's params must reach the server as {}, not null."
+  (lean4-test-with-fake-page
+    (let (forwarded)
+      (cl-letf (((symbol-function 'lean4-infoview--server-for) (lambda (_) 'srv))
+                ((symbol-function 'jsonrpc-async-request)
+                 (lambda (_server method params &rest keys)
+                   (setq forwarded (list method params))
+                   (funcall (plist-get keys :success-fn) (list :ok t)))))
+        (lean4-infoview--handle-call
+         "{\"client\":\"p\",\"id\":1,\"method\":\"sendClientRequest\",\"args\":[\"file:///A.lean\",\"$/lean/rpc/call\",{\"method\":\"M\",\"params\":{},\"flag\":false}]}")
+        (should (eq (car forwarded) :$/lean/rpc/call))
+        (should (equal (lean4-infoview--json-encode (cadr forwarded))
+                       "{\"method\":\"M\",\"params\":{},\"flag\":false}"))
+        (should (equal (cdr (car sent)) '(:type "reply" :id 1 :result (:ok t))))))))
+
+(ert-deftest lean4-test-infoview-notifications-only-to-subscribers ()
+  (lean4-test-with-fake-page
+    (puthash "q" (list :ready t) lean4-infoview--clients)
+    (cl-letf (((symbol-function 'lean4--lean-server-p) (lambda (_) t)))
+      (lean4-test-page-call "subscribeServerNotifications" "$/lean/fileProgress")
+      (setq sent nil)
+      (lean4-infoview-forward-server-notification 'srv '$/lean/fileProgress (list :x 1))
+      (lean4-infoview-forward-server-notification 'srv 'window/logMessage (list :x 2))
+      (should (equal sent '(("p" :type "call" :method "gotServerNotification"
+                              :args ["$/lean/fileProgress" (:x 1)]))))
+      ;; Client notifications (what Emacs sends) are duplicated the same way.
+      (lean4-test-page-call "subscribeClientNotifications" "textDocument/didChange")
+      (setq sent nil)
+      (lean4-infoview--client-notification-advice 'srv :textDocument/didChange (list :y 1))
+      (lean4-infoview--client-notification-advice 'srv :textDocument/didSave (list :y 2))
+      (should (equal sent '(("p" :type "call" :method "sentClientNotification"
+                              :args ["textDocument/didChange" (:y 1)])))))))
+
+(ert-deftest lean4-test-infoview-integrity-check ()
+  (lean4-test-with-temp-dir dir
+    (let ((file (expand-file-name "x.bin" dir))) ; not .tgz: auto-compression would gzip it
+      (with-temp-file file (insert "abc"))
+      ;; sha512("abc") in base64, as computed by
+      ;; printf abc | openssl dgst -sha512 -binary | base64
+      (should (equal (lean4-infoview--integrity file)
+                     "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==")))))
+
+(ert-deftest lean4-test-infoview-xwidget-keymap ()
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "K") #'lean4-infoview-hover))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "g d") #'lean4-infoview-goto-definition))
+  (let (code)
+    (cl-letf (((symbol-function 'lean4-infoview-eval) (lambda (c) (setq code c))))
+      (lean4-infoview-hover)
+      (should (equal code "window.leanKeys && leanKeys.hover()")))))
+
 ;;;; Region indentation (evil's = operator)
 
 (ert-deftest lean4-test-indent-region-keeps-code ()

@@ -35,6 +35,9 @@ example (a b c : Nat) (h : a = b) (h2 : b = c) : a = c := by
 example : True := by
   let n := 3
   trivial
+
+example (a b : Nat) (h : a = b) : b = a := by
+  exact?
 "
   "Contents of the test project's Demo.lean.")
 

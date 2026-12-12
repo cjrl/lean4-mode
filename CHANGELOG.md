@@ -7,6 +7,52 @@ This fork is based on [ghseeli/lean4-mode](https://github.com/ghseeli/lean4-mode
 at commit `1d83698`, itself the Eglot port of `lean4-mode`
 (bustercopley → ultronozm → ghseeli).
 
+## [1.6.0] - 2026-12-11
+
+### Added
+- **The real infoview** (`lean4-infoview.el`): `lean4-infoview-open`,
+  `-toggle`, `-stop` show the VS Code infoview (`@leanprover/infoview`
+  0.15.0) for the current Lean buffer.
+  - Emacs implements the infoview's editor API: it serves the page from a
+    local HTTP server, receives the page's calls as POSTs and sends
+    replies, notifications and calls as Server-Sent Events. Requests go
+    to the Lean server over Eglot's connection; server and client
+    notifications (diagnostics, progress, `didChange`, ...) are duplicated
+    to the page; RPC sessions are kept alive; the cursor is followed.
+  - "Try this" (`insertText`, `applyEdit`), go to definition
+    (`showDocument`), restart file, copy, pinning and the other infoview
+    actions work.
+  - Shown in an xwidget buffer (side window) when Emacs has xwidgets, else
+    in a Chrome/Chromium `--app` window or the default browser
+    (`lean4-infoview-display`, `lean4-infoview-browser-program`).
+  - The theme follows Emacs: the infoview's VS Code color and font
+    variables are generated from your faces.
+  - The package is downloaded from the npm registry on first use, pinned
+    (`lean4-infoview-package-version`) and checked against its sha512
+    integrity before unpacking.
+  - **Keyboard layer**: `j`/`k` (next/previous term), `l`/`h` (into/out
+    of a term), `w`/`b` (siblings), `gg`/`G`, `K`/`RET` (hover; again
+    inside it for nested hovers), `q`/`ESC` (close), `gd` (go to
+    definition), `y` (copy), `za`/`TAB` (fold), `P` (pin), `A` (all
+    messages), `c` (copy goals to a comment). In a browser window the page
+    handles the keys; in an xwidget buffer `lean4-infoview-keys-mode`
+    binds them as Emacs/evil keys (taking precedence over evil-collection).
+- `make infoview`: end-to-end tests with the real Lean server and the real
+  infoview in headless Chrome (driven over the DevTools protocol), also
+  run in CI.
+
+### Changed (affects existing setups)
+- The client sends `initializationOptions.hasWidgets`, as VS Code does,
+  so messages carry their interactive parts (such as the `[apply]` button
+  of "Try this"). In Flymake's plain-text messages, widget parts no longer
+  show their fallback text (e.g. "[apply]").
+
+### Notes
+- Emacs 30 refuses to build xwidgets against WebKitGTK ≥ 2.41.92. Upstream
+  fixed this on master in `4e855f90d1` ("xwidgets: re-enable with newer
+  webkit2gtk", bug#80728) by turning off hardware acceleration; that patch
+  applies cleanly to the emacs-30 branch.
+
 ## [1.5.0] - 2026-12-11
 
 ### Changed (affects existing setups)
@@ -198,7 +244,8 @@ about 45 ms, and the JSON the server sends from 7.8 MB to 3.4 MB (5.0 to
 - The package now declares the Eglot ≥ 1.17 dependency it already
   relied on.
 
-[1.5.0]: https://github.com/cjrl/lean4-mode/compare/abc3065...main
+[1.6.0]: https://github.com/cjrl/lean4-mode/compare/fe3733d...main
+[1.5.0]: https://github.com/cjrl/lean4-mode/compare/abc3065...fe3733d
 [1.4.0]: https://github.com/cjrl/lean4-mode/compare/402f1d9...abc3065
 [1.3.0]: https://github.com/cjrl/lean4-mode/compare/f6c34f7...402f1d9
 [1.2.0]: https://github.com/cjrl/lean4-mode/compare/1d83698...f6c34f7

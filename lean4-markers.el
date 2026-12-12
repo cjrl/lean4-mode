@@ -146,6 +146,10 @@ diagnostics, and whether any diagnostic reports stale imports."
 (defvar-local lean4-markers--version nil
   "Document version the accumulated diagnostics belong to.")
 
+(defvar-local lean4-markers--raw []
+  "All LSP diagnostics of the current document version, silent ones too.
+This is what the infoview gets (see lean4-infoview.el).")
+
 (defun lean4-markers-record (accomplished stale)
   "Record ACCOMPLISHED ranges and the STALE flag for the current buffer."
   (setq lean4-markers--accomplished accomplished
@@ -162,11 +166,13 @@ Return the vector of all visible diagnostics, for Flymake."
   (pcase-let ((`(,shown ,accomplished ,stale) (lean4-markers-split-diagnostics diagnostics)))
     (cond
      ((not incremental)
+      (setq lean4-markers--raw (vconcat diagnostics))
       (setq lean4-markers--shown shown
             lean4-markers--accomplished accomplished
             lean4-markers--stale stale
             lean4-markers--version version))
      ((equal version lean4-markers--version)
+      (setq lean4-markers--raw (vconcat lean4-markers--raw diagnostics))
       (setq lean4-markers--shown (vconcat lean4-markers--shown shown)
             lean4-markers--accomplished (append lean4-markers--accomplished accomplished)
             lean4-markers--stale (or lean4-markers--stale stale))))

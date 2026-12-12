@@ -36,6 +36,8 @@ jobs:
       - run: make checkdoc
       - run: make unit
       - run: make integration
+      - name: Infoview in headless Chrome
+        run: make infoview
       - name: package-lint (advisory)
         run: make lint
         continue-on-error: true

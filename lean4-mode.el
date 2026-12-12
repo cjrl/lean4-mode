@@ -10,7 +10,7 @@
 ;; Maintainer: Sebastian Ullrich <sebasti@nullri.ch>
 ;; Created: Jan 09, 2014
 ;; Keywords: languages
-;; Version: 1.5.0
+;; Version: 1.6.0
 ;; Package-Requires: ((emacs "29.1") (eglot "1.17") (magit-section "2.90.1"))
 ;; URL: https://github.com/leanprover/lean4-mode
 ;; SPDX-License-Identifier: Apache-2.0
@@ -69,6 +69,10 @@
 (declare-function tabulated-list-get-id "tabulated-list")
 (declare-function flymake--diagnostics-buffer-name "flymake")
 (declare-function ansi-color-compilation-filter "ansi-color")
+(declare-function lean4-infoview-forward-diagnostics "lean4-infoview")
+(autoload 'lean4-infoview-open "lean4-infoview" "Show the Lean infoview." t)
+(autoload 'lean4-infoview-toggle "lean4-infoview" "Open or close the Lean infoview." t)
+(autoload 'lean4-infoview-stop "lean4-infoview" "Close the Lean infoview." t)
 
 (defun lean4-refresh-file-dependencies ()
   "Refresh the file dependencies.
@@ -595,6 +599,13 @@ This is `lean4-server-command', followed by \"--\" and
 (defclass lean4-eglot-lsp-server (eglot-lsp-server) nil
   :documentation "Eglot LSP server subclass for the Lean 4 server.")
 
+(cl-defmethod eglot-initialization-options ((_server lean4-eglot-lsp-server))
+  "Tell the Lean server that the client can show widgets.
+With `hasWidgets', messages carry interactive parts such as the
+\"[apply]\" button of \"Try this\" suggestions, which the infoview
+\(see lean4-infoview.el) renders, as in VS Code."
+  (list :hasWidgets t))
+
 (cl-defmethod eglot-client-capabilities :around ((_server lean4-eglot-lsp-server))
   "Advertise Lean-specific client capabilities.
 `silentDiagnosticSupport' makes the server send \"goals accomplished\"
@@ -667,7 +678,10 @@ ARGS are the notification's."
     (if buffers
         (dolist (buf buffers)
           (with-current-buffer buf
-            (setq shown (lean4-markers-accumulate diagnostics incremental version))))
+            (setq shown (lean4-markers-accumulate diagnostics incremental version))
+            (when (featurep 'lean4-infoview)
+              (lean4-infoview-forward-diagnostics server uri lean4-markers--version
+                                                  lean4-markers--raw))))
       (setq shown (car (lean4-markers-split-diagnostics diagnostics))))
     (apply #'cl-call-next-method server method
            (plist-put (copy-sequence args) :diagnostics shown)))

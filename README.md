@@ -49,6 +49,20 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list of changes.
   how to type the symbol at point, e.g. `∀  \forall \all`; `C-c C-k`
   shows it too. Set `lean4-input-method` to `quail` for the old input
   method.
+* **The real infoview.** `M-x lean4-infoview-open` shows the infoview the
+  VS Code extension uses (the `@leanprover/infoview` package), with
+  everything it does: recursive hovers, goal diffs and filters, the trace
+  explorer, interactive messages, "Try this" buttons, pinning and user
+  widgets (ProofWidgets, `#html`, ...). Emacs hosts it: it serves the page
+  locally and relays its calls to the Lean server through Eglot. It is
+  shown in an xwidget buffer when Emacs has xwidgets, otherwise in a
+  Chrome/Chromium app window (`lean4-infoview-display`). Vim-style keys
+  move over terms and open nested hovers from the keyboard (`j`/`k`,
+  `l`/`h`, `K` to hover, `q` to close, `gd`, `y`, ...), in the browser
+  window directly and, in an xwidget buffer, as evil bindings. The package
+  is downloaded from npm on first use, pinned and checksum-verified
+  (`lean4-infoview-package-version`). Emacs 30 needs a small upstream
+  patch to build xwidgets against current WebKitGTK; see the CHANGELOG.
 * **Fast import completion.** `import Mathlib.` completes from the
   project's files, its Lake packages and the toolchain, one name segment
   at a time (`Mathlib.Order`, then `Mathlib.Order.Filter`, ...): the
@@ -187,6 +201,7 @@ make deps         # install test dependencies into .deps/ (once)
 make compile      # byte-compile, warnings are errors
 make unit         # fast unit tests, no Lean needed
 make integration  # end-to-end tests against a real `lake serve` (needs elan)
+make infoview     # the hosted infoview in headless Chrome (needs elan, node, Chrome)
 make checkdoc     # docstring conventions
 make lint         # package-lint (advisory)
 ```

@@ -5,7 +5,7 @@ SRCS   = $(filter-out lean4-mode-autoloads.el,$(wildcard lean4-*.el))
 UNIT   = test/lean4-mode-test.el
 INTEG  = test/lean4-integration-test.el
 
-.PHONY: all deps compile test unit integration bench lint checkdoc clean distclean
+.PHONY: all deps compile test unit integration infoview bench lint checkdoc clean distclean
 
 all: compile test lint
 
@@ -30,7 +30,11 @@ unit: deps clean
 integration: deps clean
 	$(BATCH) -l $(INTEG) -f ert-run-tests-batch-and-exit
 
-test: unit integration
+## The hosted VS Code infoview, in headless Chrome (needs lake, node, Chrome).
+infoview: deps clean
+	$(BATCH) -l test/lean4-infoview-test.el --eval '(ert-run-tests-batch-and-exit "^lean4-ivtest-")'
+
+test: unit integration infoview
 
 ## Measure overhead on a real file: make bench FILE=~/mathlib4/Mathlib/Order/Filter/Basic.lean
 bench: deps clean
