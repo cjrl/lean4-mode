@@ -10,7 +10,7 @@
 ;; Maintainer: Sebastian Ullrich <sebasti@nullri.ch>
 ;; Created: Jan 09, 2014
 ;; Keywords: languages
-;; Version: 1.4.0
+;; Version: 1.5.0
 ;; Package-Requires: ((emacs "29.1") (eglot "1.17") (magit-section "2.90.1"))
 ;; URL: https://github.com/leanprover/lean4-mode
 ;; SPDX-License-Identifier: Apache-2.0
@@ -52,6 +52,7 @@
 (require 'lean4-fringe)
 (require 'lean4-markers)
 (require 'lean4-abbrev)
+(require 'lean4-imports)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -79,18 +80,100 @@ file, recompiling, and reloading all imports."
     (eglot--signal-textDocument/didClose)
     (eglot--signal-textDocument/didOpen)))
 
-(defun lean4--previous-nonblank-indentation ()
-  "Return the indentation of the closest non-blank line above point.
-Return nil if there is no such line."
+(defconst lean4--indent-after-regexp
+  (concat "\\(?:\\_<\\(?:by\\|do\\|where\\|then\\|else\\|calc\\|from\\)"
+          "\\|:=\\|=>\\|↦\\|<|\\)\\'")
+  "Matches the end of a line after which the next line is indented.")
+
+(defconst lean4--declaration-regexp
+  (concat "\\`\\(?:@\\[[^]]*\\][ \t]*\\)?"
+          "\\(?:\\(?:private\\|protected\\|noncomputable\\|partial\\|unsafe"
+          "\\|nonrec\\|scoped\\|local\\)[ \t]+\\)*"
+          "\\(?:theorem\\|lemma\\|def\\|instance\\|example\\|abbrev\\|structure"
+          "\\|class\\|inductive\\|opaque\\|axiom\\)\\_>")
+  "Matches the start of a declaration.")
+
+(defun lean4--line-code (pos)
+  "Return the code on the line at POS: no indentation or trailing comment."
+  (save-excursion
+    (goto-char pos)
+    (let* ((bol (line-beginning-position))
+           (eol (line-end-position))
+           (end eol))
+      ;; Drop a trailing line comment ("-- ..."), if it is not in a string.
+      (goto-char bol)
+      (while (and (re-search-forward "--" eol t)
+                  (not (eq end (match-beginning 0)))
+                  ;; `syntax-ppss' may move point; keep the search going.
+                  (if (save-excursion (nth 3 (syntax-ppss (match-beginning 0))))
+                      t
+                    (setq end (match-beginning 0))
+                    nil)))
+      (string-trim (buffer-substring-no-properties bol end)))))
+
+(defun lean4--previous-nonblank-line ()
+  "Return the start of the closest non-blank line above point, or nil."
   (save-excursion
     (beginning-of-line)
     (when (re-search-backward "[^[:space:]\n]" nil t)
-      (current-indentation))))
+      (line-beginning-position))))
+
+(defun lean4--previous-nonblank-indentation ()
+  "Return the indentation of the closest non-blank line above point.
+Return nil if there is no such line."
+  (when-let* ((pos (lean4--previous-nonblank-line)))
+    (save-excursion (goto-char pos) (current-indentation))))
+
+(defun lean4-new-line-indentation ()
+  "Return the indentation for a new line at point, from the line above.
+- After a line ending in `by', `do', `where', `then', `else', `calc',
+  `from', `:=', `=>', `↦' or `<|': one step (`lean4-indent-offset')
+  deeper than that line's content.
+- Inside a focusing bullet (`·'): the bullet's content column.
+- Continuing a declaration's signature: two steps deeper, as in Mathlib.
+- Otherwise: the same as the line above."
+  (let ((prev (lean4--previous-nonblank-line)))
+    (if (not prev)
+        0
+      (let* ((indent (save-excursion (goto-char prev) (current-indentation)))
+             (code (lean4--line-code prev))
+             (content (if (string-match "\\`[·•.][ \t]+" code)
+                          (+ indent (match-end 0))
+                        indent)))
+        (cond
+         ((string-match-p lean4--indent-after-regexp code)
+          (+ content lean4-indent-offset))
+         ((and (string-match-p lean4--declaration-regexp code)
+               (not (string-search ":=" code)))
+          (+ indent (* 2 lean4-indent-offset)))
+         (t content))))))
+
+(defun lean4-newline-and-indent ()
+  "Insert a newline and indent the new line according to the context.
+See `lean4-new-line-indentation'."
+  (interactive "*")
+  (delete-horizontal-space t)
+  ;; Interactively, so that `post-self-insert-hook' (abbreviations) runs.
+  (newline nil t)
+  (indent-line-to (lean4-new-line-indentation)))
+
+(defun lean4-delete-backward-indentation (n)
+  "Delete N characters backward, or one indentation step in leading space.
+In the whitespace before a line's code, delete back to the previous
+multiple of `lean4-indent-offset', so leaving a bullet or a `by' block
+takes one keypress."
+  (interactive "p")
+  (let ((col (current-column)))
+    (if (and (= n 1) (> col 0) (not (use-region-p))
+             (save-excursion (skip-chars-backward " ") (bolp)))
+        (let ((target (* lean4-indent-offset (/ (1- col) lean4-indent-offset))))
+          (delete-region (- (point) (- col target)) (point)))
+      (call-interactively #'backward-delete-char-untabify))))
 
 (defun lean4-indent-line ()
   "Lean 4 indent line function.
-On a blank line with point in column 0, indent to the previous
-non-blank line's indentation (see
+On a blank line with point in column 0, indent as the context
+suggests (see `lean4-new-line-indentation' and
 `lean4-indent-blank-line-like-previous').  Otherwise, if point is at
 the end of the current indentation, use `lean4-eri-indent'; or if
 point is before that position, move it there; or do nothing, to
@@ -101,7 +184,7 @@ allow tab completion (if configured)."
     (cond ((and lean4-indent-blank-line-like-previous
                 (= cur-column 0)
                 (save-excursion (beginning-of-line) (looking-at-p "[[:space:]]*$"))
-                (setq prev-indent (lean4--previous-nonblank-indentation))
+                (setq prev-indent (lean4-new-line-indentation))
                 (> prev-indent 0))
            (indent-line-to prev-indent))
           ((= cur-column cur-indent)
@@ -142,6 +225,8 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     (define-key map (kbd "C-c C-r") #'lean4-restart-server)
     (define-key map (kbd "C-c C-b") #'lean4-lake-build)
     (define-key map (kbd "C-c C-l") #'flymake-show-buffer-diagnostics)
+    (define-key map (kbd "RET") #'lean4-newline-and-indent)
+    (define-key map (kbd "DEL") #'lean4-delete-backward-indentation)
     map)
   "Keymap used in Lean mode.")
 
@@ -324,6 +409,9 @@ Invokes `lean4-mode-hook'."
   (setq-local eglot-send-changes-idle-time lean4-send-changes-delay)
   (setq-local indent-line-function 'lean4-indent-line)
   (setq-local indent-region-function #'lean4-indent-region)
+  (when lean4-import-completion
+    (add-hook 'completion-at-point-functions #'lean4-imports-completion-at-point -60 t)
+    (when buffer-file-name (lean4-imports-warm (current-buffer))))
   ;; Inhibit flymake from starting automatically. Since diagnostics
   ;; are updated only by the language server, we call `flymake-start'
   ;; on their receipt.

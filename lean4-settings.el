@@ -94,11 +94,17 @@ example, (\"-M\" \"16384\" \"-j\" \"8\") sets a 16 GB memory limit and
 eight worker threads."
   :type '(repeat string))
 
+(defcustom lean4-indent-offset 2
+  "Number of columns of one indentation step."
+  :type 'integer)
+
 (defcustom lean4-indent-blank-line-like-previous t
-  "When non-nil, TAB on a blank line jumps to the previous line's indentation.
+  "When non-nil, TAB on a blank line indents it as the context suggests.
 This applies only when point is in column 0 of a line containing
-nothing but whitespace.  Further presses of TAB cycle through the
-usual indentation points (see `lean4-eri-indent')."
+nothing but whitespace; the indentation is that of
+`lean4-new-line-indentation' (also used by RET and evil's `o').
+Further presses of TAB cycle through the usual indentation points
+\(see `lean4-eri-indent')."
   :type 'boolean)
 
 (defcustom lean4-input-method 'abbrev

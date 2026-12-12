@@ -7,6 +7,35 @@ This fork is based on [ghseeli/lean4-mode](https://github.com/ghseeli/lean4-mode
 at commit `1d83698`, itself the Eglot port of `lean4-mode`
 (bustercopley → ultronozm → ghseeli).
 
+## [1.5.0] - 2026-12-11
+
+### Changed (affects existing setups)
+- RET is bound to `lean4-newline-and-indent` and DEL to
+  `lean4-delete-backward-indentation` in `lean4-mode-map` (evil's insert
+  state does not bind them, so they apply there too).
+- TAB on a blank line (and evil's `o`) uses the same context-aware
+  indentation as RET, not just the previous line's.
+
+### Added
+- **Local import completion** (`lean4-imports.el`): module names on
+  `import` lines (also `public`/`meta import`, several per line) come
+  from the project's sources, its `.lake/packages` and the toolchain
+  library, one name segment at a time, annotated with `…` where deeper
+  modules exist. In a Mathlib checkout: collecting all 12068 modules takes
+  ~0.1 s once (and is done in the background when a file is opened), and
+  each keystroke ~0.1-0.2 ms. The server needed 3.9 s for the first
+  request and ~100 ms with 8328 candidates for every keystroke after it.
+  `lean4-import-completion`, `lean4-import-cache-ttl`,
+  `lean4-imports-refresh`.
+- **Context-aware newlines** (`lean4-new-line-indentation`): one step
+  deeper after a line ending in `by`, `do`, `where`, `then`, `else`,
+  `calc`, `from`, `:=`, `=>`, `↦` or `<|`; the content column after a `·`
+  bullet; two steps when continuing a declaration's signature; otherwise
+  the line above. Trailing `--` comments are ignored.
+- **Indentation-aware DEL**: in leading whitespace, delete back to the
+  previous indentation step.
+- `lean4-indent-offset` (it was documented but did not exist).
+
 ## [1.4.0] - 2026-12-11
 
 Measured with `make bench` on a 1565-line Mathlib file
@@ -163,6 +192,7 @@ about 45 ms, and the JSON the server sends from 7.8 MB to 3.4 MB (5.0 to
 - The package now declares the Eglot ≥ 1.17 dependency it already
   relied on.
 
-[1.4.0]: https://github.com/cjrl/lean4-mode/compare/402f1d9...main
+[1.5.0]: https://github.com/cjrl/lean4-mode/compare/abc3065...main
+[1.4.0]: https://github.com/cjrl/lean4-mode/compare/402f1d9...abc3065
 [1.3.0]: https://github.com/cjrl/lean4-mode/compare/f6c34f7...402f1d9
 [1.2.0]: https://github.com/cjrl/lean4-mode/compare/1d83698...f6c34f7

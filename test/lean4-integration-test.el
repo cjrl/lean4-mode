@@ -324,5 +324,36 @@ differ between versions (`eglot-error', `refactor-error', ...)."
         (kill-buffer user)
         (when server (ignore-errors (eglot-shutdown server)))))))
 
+(ert-deftest lean4-itest-import-completion-is-local ()
+  "Import lines complete from the file system, without asking the server."
+  (skip-unless (executable-find "lake"))
+  (lean4-imports-refresh)
+  (let* ((root (lean4-itest--project))
+         (buf (find-file-noselect (expand-file-name "Demo/User.lean" root)))
+         (requests 0)
+         (count (lambda (_server method &rest _)
+                  (when (eq method :textDocument/completion) (cl-incf requests)))))
+    (advice-add 'jsonrpc-request :before count)
+    (advice-add 'jsonrpc-async-request :before count)
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (end-of-line)
+          (insert " Demo.")
+          (let* ((capf (run-hook-wrapped 'completion-at-point-functions
+                                         (lambda (f) (and (functionp f) (funcall f)))))
+                 (cands (all-completions "Demo." (nth 2 capf))))
+            (should (member "Demo.Helper" cands))
+            (should (member "Demo.User" cands)))
+          ;; The toolchain's modules come from the real `lean --print-prefix'.
+          (let ((mods (append (lean4-imports-modules (expand-file-name root)) nil)))
+            (should (member "Init" mods))
+            (should (member "Lean.Elab.Command" mods)))
+          (should (= requests 0))
+          (set-buffer-modified-p nil))
+      (advice-remove 'jsonrpc-request count)
+      (advice-remove 'jsonrpc-async-request count)
+      (kill-buffer buf))))
+
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here

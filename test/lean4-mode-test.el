@@ -1047,6 +1047,158 @@ no language server is started."
                  (should (memq #'lean4-abbrev-eldoc-function eldoc-documentation-functions))))
       (kill-buffer name))))
 
+;;;; Newline indentation
+
+(defun lean4-test-newline-indent (before)
+  "Return the indentation RET gives after the text BEFORE (point at its end)."
+  (lean4-test-with-buffer before
+    (goto-char (point-max))
+    (lean4-newline-and-indent)
+    (should (looking-at-p "$"))
+    (current-indentation)))
+
+(ert-deftest lean4-test-newline-indentation-cases ()
+  (dolist (case '(("theorem foo : True := by" . 2)
+                  ("theorem foo : True := by -- the proof" . 2)
+                  ("  have h : p := by" . 4)
+                  ("  exact foo" . 2)
+                  ("  · intro x" . 4)
+                  ("  · have := by" . 6)
+                  ("def f : Nat → Nat" . 4)
+                  ("theorem foo (x : Nat)" . 4)
+                  ("@[simp] lemma bar (x : Nat)" . 4)
+                  ("def f (n : Nat) : Nat :=" . 2)
+                  ("instance : Foo Nat where" . 2)
+                  ("  fun x =>" . 4)
+                  ("  fun x ↦" . 4)
+                  ("  if h then" . 4)
+                  ("  calc" . 4)
+                  ("def f := 1" . 0)
+                  ("theorem foo : True := trivial" . 0)
+                  ("-- a comment" . 0)
+                  ("  let s := \"a -- b := by\"" . 2)
+                  ("" . 0)))
+    (should (equal (cons (car case) (lean4-test-newline-indent (car case))) case))))
+
+(ert-deftest lean4-test-newline-splits-line ()
+  (lean4-test-with-buffer "theorem foo : True := by|   trivial"
+    (lean4-newline-and-indent)
+    (should (equal (buffer-string) "theorem foo : True := by\n  trivial"))
+    (should (looking-at "trivial"))))
+
+(ert-deftest lean4-test-newline-finishes-abbreviation ()
+  (lean4-test-typing
+    (lean4-test-type "theorem t : ∀ x, x \\to")
+    (lean4-newline-and-indent)
+    (should (string-match-p "x →\n" (buffer-string)))))
+
+(ert-deftest lean4-test-evil-open-line-uses-context ()
+  "Evil's o runs `indent-according-to-mode' on a blank line in column 0."
+  (lean4-test-with-buffer "theorem foo : True := by|\n"
+    (end-of-line)
+    (newline)
+    (indent-according-to-mode)
+    (should (= (current-indentation) 2))))
+
+(ert-deftest lean4-test-backspace-removes-one-indentation-step ()
+  (lean4-test-with-buffer "  · intro x\n    |"
+    (lean4-delete-backward-indentation 1)
+    (should (= (current-column) 2))
+    (lean4-delete-backward-indentation 1)
+    (should (= (current-column) 0)))
+  ;; Odd columns go to the previous step.
+  (lean4-test-with-buffer "   |"
+    (lean4-delete-backward-indentation 1)
+    (should (= (current-column) 2)))
+  ;; After code, an ordinary backspace.
+  (lean4-test-with-buffer "  foo  |"
+    (lean4-delete-backward-indentation 1)
+    (should (equal (buffer-string) "  foo "))))
+
+(ert-deftest lean4-test-ret-and-del-bound ()
+  (should (eq (keymap-lookup lean4-mode-map "RET") #'lean4-newline-and-indent))
+  (should (eq (keymap-lookup lean4-mode-map "DEL") #'lean4-delete-backward-indentation)))
+
+;;;; Import completion
+
+(defun lean4-test-make-project (dir)
+  "Create a fake Lake project with a package and sources under DIR."
+  (lean4-test-touch dir "lean-toolchain" "lakefile.lean" "Demo.lean"
+                    "Demo/Basic.lean" "Demo/Algebra/Group.lean" "Demo/Algebra/Ring.lean"
+                    "Demo/Order.lean" "Demo/Order/Lattice.lean"
+                    ".lake/build/lib/lean/Demo.olean"
+                    ".lake/packages/batteries/Batteries.lean"
+                    ".lake/packages/batteries/Batteries/Data/List.lean"
+                    ".lake/packages/batteries/.lake/build/Junk.lean"
+                    ".git/Hidden.lean"))
+
+(ert-deftest lean4-test-import-modules-collected ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-make-project dir)
+    (lean4-imports-refresh)
+    (cl-letf (((symbol-function 'lean4-imports--toolchain-modules)
+               (lambda (_) '("Init" "Init.Core" "Lean.Elab"))))
+      (let ((modules (append (lean4-imports-modules dir) nil)))
+        (should (equal modules (sort (copy-sequence modules) #'string<)))
+        (dolist (m '("Demo" "Demo.Basic" "Demo.Algebra.Group" "Demo.Order.Lattice"
+                     "Batteries" "Batteries.Data.List" "Init.Core" "Lean.Elab"))
+          (should (member m modules)))
+        (dolist (m '("lakefile" "Junk" "Hidden" ".lake.build.lib.lean.Demo"))
+          (should-not (member m modules)))))
+    (lean4-imports-refresh)))
+
+(ert-deftest lean4-test-import-children-one-segment ()
+  (let ((modules ["Demo" "Demo.Algebra.Group" "Demo.Algebra.Ring" "Demo.Basic"
+                  "Demo.Order" "Demo.Order.Lattice" "Demo.OrderDual" "Init"]))
+    (should (equal (lean4-imports-children modules "Demo.")
+                   '("Demo.Algebra" "Demo.Basic" "Demo.Order" "Demo.OrderDual")))
+    (let ((cands (lean4-imports-children modules "Demo.")))
+      ;; Entries with deeper modules are marked; leaves are not.
+      (should (get-text-property 0 'lean4-import-more (nth 0 cands)))
+      (should (get-text-property 0 'lean4-import-more (nth 2 cands)))
+      (should-not (get-text-property 0 'lean4-import-more (nth 1 cands))))
+    (should (equal (lean4-imports-children modules "Demo.Alg")
+                   '("Demo.Algebra")))
+    (should (equal (lean4-imports-children modules "Demo.Algebra.")
+                   '("Demo.Algebra.Group" "Demo.Algebra.Ring")))
+    (should (equal (lean4-imports-children modules "") '("Demo" "Init")))
+    (should-not (lean4-imports-children modules "Zzz"))))
+
+(ert-deftest lean4-test-import-completion-at-point ()
+  (lean4-test-with-temp-dir dir
+    (lean4-test-make-project dir)
+    (lean4-imports-refresh)
+    (cl-letf (((symbol-function 'lean4-imports--toolchain-modules) (lambda (_) '("Init"))))
+      (let ((lean4-mode-hook nil) (buf (find-file-noselect (expand-file-name "Demo/New.lean" dir))))
+        (unwind-protect
+            (with-current-buffer buf
+              (cl-letf (((symbol-function 'eglot-ensure) #'ignore)) (lean4-mode))
+              (insert "import Demo.Or")
+              (let* ((capf (lean4-imports-completion-at-point))
+                     (table (nth 2 capf))
+                     (prefix (buffer-substring (nth 0 capf) (nth 1 capf))))
+                (should (equal prefix "Demo.Or"))
+                (should (equal (all-completions prefix table) '("Demo.Order")))
+                (should (equal (funcall (plist-get (nthcdr 3 capf) :annotation-function)
+                                        (car (all-completions prefix table)))
+                               " …")))
+              ;; Second module on the same line, and `public import'.
+              (erase-buffer)
+              (insert "public import Demo.Basic Demo.Al")
+              (should (equal (buffer-substring (nth 0 (lean4-imports-completion-at-point)) (point))
+                             "Demo.Al"))
+              ;; Not on other lines, nor on the keyword itself.
+              (erase-buffer)
+              (insert "theorem Demo.Or")
+              (should-not (lean4-imports-completion-at-point))
+              (erase-buffer)
+              (insert "impo")
+              (should-not (lean4-imports-completion-at-point))
+              (should (memq #'lean4-imports-completion-at-point completion-at-point-functions))
+              (set-buffer-modified-p nil))
+          (kill-buffer buf))))
+    (lean4-imports-refresh)))
+
 ;;;; Performance-related behavior
 
 (ert-deftest lean4-test-lsp-ranges-to-regions-matches-eglot ()

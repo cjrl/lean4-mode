@@ -49,6 +49,18 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list of changes.
   how to type the symbol at point, e.g. `∀  \forall \all`; `C-c C-k`
   shows it too. Set `lean4-input-method` to `quail` for the old input
   method.
+* **Fast import completion.** `import Mathlib.` completes from the
+  project's files, its Lake packages and the toolchain, one name segment
+  at a time (`Mathlib.Order`, then `Mathlib.Order.Filter`, ...): the
+  module list is collected once in ~0.1 s and each keystroke takes
+  ~0.2 ms, instead of the server's seconds for the first request and
+  ~100 ms with 8000+ candidates for each one after it
+  (`lean4-import-completion`, `lean4-imports-refresh`).
+* **Smart newlines.** RET (and evil's `o`, TAB on a blank line) indents
+  from context: one step after `by`, `do`, `where`, `:=`, `=>`, `↦`, ...,
+  the bullet's content column after `·`, two steps when continuing a
+  declaration's signature, else the line above. In leading whitespace,
+  DEL removes one indentation step (`lean4-indent-offset`).
 * **Evil friendly.** Leaving insert state finishes a pending abbreviation;
   `gd` works in the goal buffer; and `=` no longer reshuffles code (Lean
   has no canonical indentation, so region indentation only cleans blank
