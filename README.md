@@ -1,3 +1,7 @@
+[![test](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml)
+[![Emacs](https://img.shields.io/badge/Emacs-29.4%20%7C%2030.2%20%7C%20snapshot-7F5AB6?logo=gnuemacs&logoColor=white)](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 This repository is an unofficial fork of `lean4-mode`, based on the Eglot
 port (bustercopley → ultronozm → ghseeli), with a focus on speed and
 friction-free defaults.
