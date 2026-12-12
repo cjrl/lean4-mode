@@ -51,6 +51,14 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   verified with Chrome CPU throttling (`LEAN4_TEST_CPU_THROTTLE`), which
   CI now also runs.
 
+- The local HTTP server answered one request per connection and dropped any
+  further request sent on it (pipelined, or on a reused connection). It now
+  keeps connections open and answers every request. The page also reopens
+  its event stream if it has not connected within 5 s, and reports its
+  JavaScript errors to `*Messages*` (WebKit in an xwidget has no console).
+- Showing the infoview in an xwidget no longer deletes the selected window
+  (it failed when that was the only window).
+
 ### Changed (affects existing setups)
 - The client sends `initializationOptions.hasWidgets`, as VS Code does,
   so messages carry their interactive parts (such as the `[apply]` button

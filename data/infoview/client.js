@@ -116,13 +116,9 @@ function handle(message) {
     }
 }
 
-const events = new EventSource(`/events?client=${clientId}`)
-events.onmessage = e => handle(JSON.parse(e.data))
-events.onerror = () => {
-    document.body.dataset.connection = 'lost'
-}
+let events = undefined
 
-events.addEventListener('open', () => {
+function onOpen() {
     document.body.dataset.connection = 'open'
     // Reconnected (e.g. Emacs restarted the bridge): start from scratch,
     // since Emacs no longer knows this page's subscriptions and sessions.
@@ -147,4 +143,26 @@ events.addEventListener('open', () => {
         for (const [method, args] of queued.splice(0)) invoke(method, args)
         post({ method: '__ready', args: [] })
     })
-})
+}
+
+// Open the event stream from Emacs.  If it has not opened after a few
+// seconds (the request was lost, e.g. on a busy machine), try again
+// rather than wait forever.
+function connect() {
+    if (events) events.close()
+    const source = new EventSource(`/events?client=${clientId}`)
+    events = source
+    let opened = false
+    source.onmessage = e => handle(JSON.parse(e.data))
+    source.onerror = () => {
+        document.body.dataset.connection = 'lost'
+    }
+    source.addEventListener('open', () => {
+        opened = true
+        onOpen()
+    })
+    setTimeout(() => {
+        if (!opened && events === source) connect()
+    }, 5000)
+}
+connect()

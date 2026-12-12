@@ -1357,27 +1357,62 @@ no language server is started."
              ,@body)
          (lean4-infoview-stop)))))
 
-(defun lean4-test-http (url method path &optional body)
-  "Send an HTTP request to the server at URL; return (STATUS . BODY)."
+(defun lean4-test-http-raw (url chunks count)
+  "Send CHUNKS (strings) on one connection to URL; return COUNT responses.
+Each response is (STATUS . BODY).  The server keeps connections open,
+so responses are delimited by their Content-Length."
   (let* ((port (string-to-number (car (last (split-string (string-trim-right url "/") ":")))))
-         (response "")
+         (data "")
          (proc (make-network-process :name "test-http" :host "127.0.0.1" :service port
                                      :coding 'binary :noquery t
-                                     :filter (lambda (_ s) (setq response (concat response s))))))
-    (process-send-string
-     proc (concat method " " path " HTTP/1.1\r\nHost: x\r\n"
-                  (if body (format "Content-Type: application/json\r\nContent-Length: %d\r\n"
-                                   (string-bytes body))
-                    "")
-                  "\r\n" (or body "")))
+                                     :filter (lambda (_ s) (setq data (concat data s)))))
+         responses)
+    (dolist (chunk chunks)
+      (process-send-string proc chunk)
+      (accept-process-output nil 0.05))
     (let ((deadline (+ (float-time) 5)))
-      (while (and (process-live-p proc) (< (float-time) deadline))
-        (accept-process-output nil 0.05)))
+      (while (and (< (length responses) count) (< (float-time) deadline))
+        (accept-process-output nil 0.02)
+        (let ((header-end (string-search "\r\n\r\n" data)))
+          (when header-end
+            (let* ((head (substring data 0 header-end))
+                   (len (if (string-match "Content-Length: \\([0-9]+\\)" head)
+                            (string-to-number (match-string 1 head)) 0))
+                   (end (+ header-end 4 len)))
+              (when (>= (length data) end)
+                (push (cons (and (string-match "\\`HTTP/1.1 \\([0-9]+\\)" head)
+                                 (string-to-number (match-string 1 head)))
+                            (decode-coding-string (substring data (+ header-end 4) end) 'utf-8))
+                      responses)
+                (setq data (substring data end))))))))
     (delete-process proc)
-    (cons (and (string-match "\\`HTTP/1.1 \\([0-9]+\\)" response)
-               (string-to-number (match-string 1 response)))
-          (decode-coding-string
-           (substring response (+ 4 (or (string-search "\r\n\r\n" response) -4))) 'utf-8))))
+    (nreverse responses)))
+
+(defun lean4-test-http (url method path &optional body)
+  "Send an HTTP request to the server at URL; return (STATUS . BODY)."
+  (car (lean4-test-http-raw
+        url (list (concat method " " path " HTTP/1.1\r\nHost: x\r\n"
+                          (if body (format "Content-Type: application/json\r\nContent-Length: %d\r\n"
+                                           (string-bytes body))
+                            "")
+                          "\r\n" (or body "")))
+        1)))
+
+(ert-deftest lean4-test-infoview-several-requests-per-connection ()
+  "Requests sent together, or split across packets, are all answered."
+  (lean4-test-with-infoview-server
+    (let ((get (lambda (path) (concat "GET " path " HTTP/1.1\r\nHost: x\r\n\r\n"))))
+      ;; Two requests in one packet (pipelined).
+      (should (equal (mapcar #'car (lean4-test-http-raw
+                                    url (list (concat (funcall get "/dist/index.css")
+                                                      (funcall get "/host/keys.js")))
+                                    2))
+                     '(200 200)))
+      ;; A request split across packets, then another on the same connection.
+      (let ((r (funcall get "/dist/index.css")))
+        (should (equal (lean4-test-http-raw
+                        url (list (substring r 0 10) (substring r 10) r) 2)
+                       '((200 . "body{}") (200 . "body{}"))))))))
 
 (ert-deftest lean4-test-infoview-serves-page-and-files ()
   (lean4-test-with-infoview-server

@@ -264,16 +264,19 @@ JSON null becomes nil and false becomes :json-false, as in jsonrpc."
 ;;;; HTTP
 
 (defun lean4-infoview--respond (proc status content-type body)
-  "Send an HTTP response with STATUS, CONTENT-TYPE and BODY on PROC, then close."
+  "Send an HTTP response with STATUS, CONTENT-TYPE and BODY on PROC.
+The connection stays open for further requests (HTTP/1.1 keep-alive):
+browsers may send more than one request on a connection, and a
+request sent on a connection we had closed would be lost."
   (let ((body (if (multibyte-string-p body) (encode-coding-string body 'utf-8) body)))
-    (process-send-string
-     proc (concat "HTTP/1.1 " status "\r\n"
-                  "Content-Type: " content-type "\r\n"
-                  "Content-Length: " (number-to-string (length body)) "\r\n"
-                  "Cache-Control: no-cache\r\n"
-                  "Connection: close\r\n\r\n"
-                  body))
-    (process-send-eof proc)))
+    (when (process-live-p proc)
+      (process-send-string
+       proc (concat "HTTP/1.1 " status "\r\n"
+                    "Content-Type: " content-type "\r\n"
+                    "Content-Length: " (number-to-string (length body)) "\r\n"
+                    "Cache-Control: no-cache\r\n"
+                    "Connection: keep-alive\r\n\r\n"
+                    body)))))
 
 (defconst lean4-infoview--content-types
   '(("js" . "text/javascript; charset=utf-8")
@@ -305,23 +308,30 @@ JSON null becomes nil and false becomes :json-false, as in jsonrpc."
                                              load-file-name buffer-file-name))))
 
 (defun lean4-infoview--filter (proc string)
-  "Collect an HTTP request arriving on PROC in STRING and handle it."
-  (let ((data (concat (or (process-get proc :data) "") string)))
-    (process-put proc :data data)
-    (when-let* ((header-end (string-search "\r\n\r\n" data)))
-      (let* ((lines (split-string (substring data 0 header-end) "\r\n"))
-             (request (split-string (car lines) " "))
-             (headers (mapcar (lambda (l)
-                                (when (string-match "\\`\\([^:]+\\): *\\(.*\\)\\'" l)
-                                  (cons (downcase (match-string 1 l)) (match-string 2 l))))
-                              (cdr lines)))
-             (length (string-to-number (or (cdr (assoc "content-length" headers)) "0")))
-             (body-start (+ header-end 4)))
-        (when (>= (- (length data) body-start) length)
-          (process-put proc :data nil)
-          (lean4-infoview--handle-request
-           proc (nth 0 request) (nth 1 request)
-           (decode-coding-string (substring data body-start (+ body-start length)) 'utf-8)))))))
+  "Collect HTTP requests arriving on PROC in STRING and handle each.
+A connection can carry several requests, possibly arriving together."
+  (unless (process-get proc :client)     ; an event stream: nothing to read
+    (let ((data (concat (or (process-get proc :data) "") string))
+          (continue t))
+      (while continue
+        (setq continue nil)
+        (when-let* ((header-end (string-search "\r\n\r\n" data)))
+          (let* ((lines (split-string (substring data 0 header-end) "\r\n"))
+                 (request (split-string (car lines) " "))
+                 (headers (mapcar (lambda (l)
+                                    (when (string-match "\\`\\([^:]+\\): *\\(.*\\)\\'" l)
+                                      (cons (downcase (match-string 1 l)) (match-string 2 l))))
+                                  (cdr lines)))
+                 (length (string-to-number (or (cdr (assoc "content-length" headers)) "0")))
+                 (body-start (+ header-end 4))
+                 (body-end (+ body-start length)))
+            (when (>= (length data) body-end)
+              (let ((body (decode-coding-string (substring data body-start body-end) 'utf-8)))
+                (setq data (substring data body-end)
+                      continue (> (length data) 0))
+                (process-put proc :data data)
+                (lean4-infoview--handle-request proc (nth 0 request) (nth 1 request) body))))))
+      (process-put proc :data (if (process-get proc :client) nil data)))))
 
 (defun lean4-infoview--handle-request (proc method target body)
   "Handle the HTTP request METHOD TARGET with BODY on PROC."
@@ -441,6 +451,17 @@ JSON null becomes nil and false becomes :json-false, as in jsonrpc."
           "<title>Lean Infoview</title>\n"
           "<link rel=\"stylesheet\" href=\"/dist/index.css\">\n"
           "<style>\n" (lean4-infoview--style) "</style>\n"
+          ;; Report page errors to Emacs (WebKit in an xwidget has no
+          ;; console we could look at).  Classic script: runs first.
+          "<script>\n"
+          "(() => { const report = (kind, text) => { try { fetch('/api', {method: 'POST',"
+          " headers: {'Content-Type': 'application/json'}, body: JSON.stringify({client: 'page',"
+          " method: '__pageError', args: [kind, String(text)]})}) } catch (e) {} };\n"
+          "  window.addEventListener('error', e => report('error', (e.message || e) + ' at '"
+          " + (e.filename || (e.target && (e.target.src || e.target.href)) || '?') + ':' + (e.lineno || '')), true);\n"
+          "  window.addEventListener('unhandledrejection', e => report('rejection',"
+          " e.reason && (e.reason.stack || e.reason.message) || e.reason)); })();\n"
+          "</script>\n"
           "</head>\n<body class=\"" (if (eq (frame-parameter nil 'background-mode) 'dark)
                                         "vscode-dark" "vscode-light")
           "\">\n<div id=\"react_root\"></div>\n"
@@ -495,6 +516,9 @@ ERR is a jsonrpc error plist or a Lisp error condition."
         (pcase method
           ("__ready" (lean4-infoview--initialize-client id))
           ("__evalResult" nil)
+          ("__pageError"
+           (message "lean4-infoview page %s: %s" (nth 0 args)
+                    (truncate-string-to-width (nth 1 args) 500)))
           ("sendClientRequest"
            (lean4-infoview--client-request id call-id (nth 0 args) (nth 1 args) (nth 2 raw-args)))
           ("sendClientNotification"
