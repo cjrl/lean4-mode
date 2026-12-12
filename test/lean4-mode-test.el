@@ -1100,6 +1100,27 @@ no language server is started."
     (indent-according-to-mode)
     (should (= (current-indentation) 2))))
 
+(ert-deftest lean4-test-evil-open-line-at-top-level-stays-at-zero ()
+  "Evil's o after a top-level line must not fall back to cycling."
+  (dolist (line '("public import Mathlib.LinearAlgebra.Matrix.Notation"
+                  "import Mathlib.Order.Basic"
+                  "open Filter Topology"
+                  "def f := 1"
+                  "end Foo"))
+    (lean4-test-with-buffer (concat "module\n\n" line "|\n")
+      (end-of-line)
+      (newline)
+      (let ((this-command 'evil-open-below))
+        (indent-according-to-mode))
+      (should (equal (cons line (current-column)) (cons line 0))))))
+
+(ert-deftest lean4-test-tab-on-top-level-blank-line-still-cycles ()
+  "An explicit TAB where the context says 0 can still indent by hand."
+  (lean4-test-with-buffer "theorem t : True := by\n    trivial\ndef f := 1\n|"
+    (let ((this-command 'indent-for-tab-command))
+      (lean4-indent-line))
+    (should (> (current-indentation) 0))))
+
 (ert-deftest lean4-test-backspace-removes-one-indentation-step ()
   (lean4-test-with-buffer "  · intro x\n    |"
     (lean4-delete-backward-indentation 1)

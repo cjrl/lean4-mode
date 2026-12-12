@@ -185,7 +185,11 @@ allow tab completion (if configured)."
                 (= cur-column 0)
                 (save-excursion (beginning-of-line) (looking-at-p "[[:space:]]*$"))
                 (setq prev-indent (lean4-new-line-indentation))
-                (> prev-indent 0))
+                ;; A new line (RET, evil's o/O) always gets the context's
+                ;; indentation, even 0.  Only an explicit TAB on a line
+                ;; already there cycles, to allow indenting by hand.
+                (not (and (= prev-indent 0)
+                          (eq this-command 'indent-for-tab-command))))
            (indent-line-to prev-indent))
           ((= cur-column cur-indent)
            (lean4-eri-indent))
