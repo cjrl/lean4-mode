@@ -38,6 +38,10 @@ jobs:
       - run: make integration
       - name: Infoview in headless Chrome
         run: make infoview
+      - name: Infoview on a slow machine (CPU throttled 8x)
+        run: make infoview
+        env:
+          LEAN4_TEST_CPU_THROTTLE: 8
       - name: package-lint (advisory)
         run: make lint
         continue-on-error: true

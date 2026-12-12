@@ -20,7 +20,7 @@ const browser = spawn(chrome, [
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     // Chrome refuses to run as root with its sandbox (e.g. in containers).
     ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
-    '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=900,900', url,
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=900,900', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'inherit'] })
 browser.on('exit', code => {
     process.stderr.write(`chrome exited with ${code}\n`)
@@ -41,7 +41,7 @@ async function connect() {
     const port = readFileSync(portFile, 'utf8').split('\n')[0]
     for (let i = 0; i < 100; i++) {
         const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-        const page = pages.find(p => p.type === 'page' && p.url.startsWith(url))
+        const page = pages.find(p => p.type === 'page')
         if (page) return new WebSocket(page.webSocketDebuggerUrl)
         await sleep(50)
     }
@@ -70,6 +70,12 @@ function cdp(method, params = {}) {
     return new Promise(r => waiting.set(id, r))
 }
 await cdp('Runtime.enable')
+// LEAN4_TEST_CPU_THROTTLE=N slows the page down N times (to reproduce
+// slow machines, e.g. CI), before the infoview starts loading.
+const throttle = Number(process.env.LEAN4_TEST_CPU_THROTTLE ?? 1)
+if (throttle > 1) await cdp('Emulation.setCPUThrottlingRate', { rate: throttle })
+await cdp('Page.enable')
+await cdp('Page.navigate', { url })
 
 async function evaluate(code) {
     const r = await cdp('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true })

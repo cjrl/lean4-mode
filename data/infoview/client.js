@@ -32,14 +32,31 @@ function call(method, ...args) {
     })
 }
 
+// The infoview's components subscribe to notifications from React
+// effects, which run some time after the first render.  Events fired
+// before then (in particular `serverRestarted') are missed by components
+// that read the event's value at render time but only listen from their
+// effect.  So we tell Emacs we are ready only once the first subscription
+// arrives, i.e. once the effects of the first render have run.
+let markEffectsRan
+const effectsRan = new Promise(resolve => {
+    markEffectsRan = resolve
+})
+
 const editorApi = {
     saveConfig: config => call('saveConfig', config),
     // The fourth argument (an AbortSignal) cannot cross the wire.
     sendClientRequest: (uri, method, params) => call('sendClientRequest', uri, method, params),
     sendClientNotification: (uri, method, params) => call('sendClientNotification', uri, method, params),
-    subscribeServerNotifications: method => call('subscribeServerNotifications', method),
+    subscribeServerNotifications: method => {
+        markEffectsRan()
+        return call('subscribeServerNotifications', method)
+    },
     unsubscribeServerNotifications: method => call('unsubscribeServerNotifications', method),
-    subscribeClientNotifications: method => call('subscribeClientNotifications', method),
+    subscribeClientNotifications: method => {
+        markEffectsRan()
+        return call('subscribeClientNotifications', method)
+    },
     unsubscribeClientNotifications: method => call('unsubscribeClientNotifications', method),
     copyToClipboard: text => call('copyToClipboard', text),
     insertText: (text, kind, pos) => call('insertText', text, kind, pos ?? null),
@@ -53,6 +70,12 @@ const editorApi = {
     deletePersistentState: (container, key) => call('deletePersistentState', container, key),
 }
 
+// Calls into the infoview run one at a time, in order, each after the
+// previous one finished, as the VS Code host does (it awaits each call).
+// Otherwise e.g. `serverStopped' can complete after `serverRestarted'
+// and leave the infoview waiting for a server that is running.
+let chain = Promise.resolve()
+
 function invoke(method, args) {
     if (!infoviewApi) {
         queued.push([method, args])
@@ -63,7 +86,9 @@ function invoke(method, args) {
         console.error(`lean4-infoview: unknown InfoviewApi method ${method}`)
         return
     }
-    Promise.resolve(f(...args)).catch(err => console.error(`lean4-infoview: ${method} failed`, err))
+    chain = chain
+        .then(() => f(...args))
+        .catch(err => console.error(`lean4-infoview: ${method} failed`, err))
 }
 
 function handle(message) {
@@ -112,7 +137,10 @@ events.addEventListener('open', () => {
         'react/jsx-runtime': '/dist/react-jsx-runtime.production.min.js',
         'react-dom': '/dist/react-dom.production.min.js',
     }
-    loadRenderInfoview(imports, [editorApi, div], api => {
+    loadRenderInfoview(imports, [editorApi, div], async api => {
+        // Wait for the first render's effects (with a fallback, should a
+        // future infoview not subscribe to anything on startup).
+        await Promise.race([effectsRan, new Promise(r => setTimeout(r, 5000))])
         infoviewApi = api
         window.leanInfoviewApi = api
         window.leanEditorApi = editorApi

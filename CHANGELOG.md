@@ -42,6 +42,15 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   run in CI. They pass with Eglot 1.17, 1.18 and 1.26 (whose
   `eglot--apply-workspace-edit` takes the server as a new first argument).
 
+### Fixed (during development, seen in CI)
+- On slow machines the infoview could stay at "Waiting for Lean server to
+  start...": it fired `serverRestarted` before React had run the effect
+  that listens for it. The page now reports ready only after the
+  infoview's first subscription (i.e. after its effects ran), and calls
+  into the infoview run one at a time, as in VS Code. Reproduced and
+  verified with Chrome CPU throttling (`LEAN4_TEST_CPU_THROTTLE`), which
+  CI now also runs.
+
 ### Changed (affects existing setups)
 - The client sends `initializationOptions.hasWidgets`, as VS Code does,
   so messages carry their interactive parts (such as the `[apply]` button
