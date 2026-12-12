@@ -1489,6 +1489,26 @@ no language server is started."
       (should (equal sent '(("p" :type "call" :method "sentClientNotification"
                               :args ["textDocument/didChange" (:y 1)])))))))
 
+(ert-deftest lean4-test-infoview-apply-edit-both-eglot-signatures ()
+  (let ((wedit (list :documentChanges
+                     (vector (list :textDocument (list :uri "file:///A.lean" :version 1)
+                                   :edits [])))))
+    (should (equal (lean4-infoview--edit-uri wedit) "file:///A.lean"))
+    (should (equal (lean4-infoview--edit-uri (list :changes (list :file:///B.lean [])))
+                   "file:///B.lean"))
+    (let (got)
+      ;; Eglot <= 1.25: (WEDIT ORIGIN).
+      (cl-letf (((symbol-function 'eglot--apply-workspace-edit)
+                 (lambda (w origin) (setq got (list w origin)))))
+        (lean4-infoview--apply-edit wedit)
+        (should (equal got (list wedit 'lean4-infoview))))
+      ;; Eglot 1.26: (SERVER WEDIT ORIGIN).
+      (cl-letf (((symbol-function 'eglot--apply-workspace-edit)
+                 (lambda (server w origin) (setq got (list server w origin))))
+                ((symbol-function 'lean4-infoview--server-for) (lambda (_) 'srv)))
+        (lean4-infoview--apply-edit wedit)
+        (should (equal got (list 'srv wedit 'lean4-infoview)))))))
+
 (ert-deftest lean4-test-infoview-integrity-check ()
   (lean4-test-with-temp-dir dir
     (let ((file (expand-file-name "x.bin" dir))) ; not .tgz: auto-compression would gzip it

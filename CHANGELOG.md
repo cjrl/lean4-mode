@@ -39,7 +39,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
     binds them as Emacs/evil keys (taking precedence over evil-collection).
 - `make infoview`: end-to-end tests with the real Lean server and the real
   infoview in headless Chrome (driven over the DevTools protocol), also
-  run in CI.
+  run in CI. They pass with Eglot 1.17, 1.18 and 1.26 (whose
+  `eglot--apply-workspace-edit` takes the server as a new first argument).
 
 ### Changed (affects existing setups)
 - The client sends `initializationOptions.hasWidgets`, as VS Code does,

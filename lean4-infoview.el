@@ -508,7 +508,7 @@ ERR is a jsonrpc error plist or a Lisp error condition."
            (lean4-infoview--insert-text (nth 0 args) (nth 1 args) (nth 2 args))
            (lean4-infoview--reply id call-id))
           ("applyEdit"
-           (eglot--apply-workspace-edit (nth 0 args) 'lean4-infoview)
+           (lean4-infoview--apply-edit (nth 0 args))
            (lean4-infoview--reply id call-id))
           ("showDocument"
            (lean4-infoview--show-document (nth 0 args))
@@ -543,6 +543,25 @@ ERR is a jsonrpc error plist or a Lisp error condition."
                                     (list :code -32601
                                           :message (format "Unknown method %s" method)))))
       (error (lean4-infoview--reply id call-id nil (lean4-infoview--error-object err))))))
+
+(defun lean4-infoview--edit-uri (wedit)
+  "Return the URI of a document edited by the WorkspaceEdit WEDIT, or nil."
+  (or (when-let* ((changes (plist-get wedit :documentChanges))
+                  ((> (length changes) 0)))
+        (plist-get (plist-get (elt changes 0) :textDocument) :uri))
+      (when-let* ((changes (plist-get wedit :changes)))
+        (substring (symbol-name (car changes)) 1))))
+
+(defun lean4-infoview--apply-edit (wedit)
+  "Apply the WorkspaceEdit WEDIT the infoview asked for."
+  (let ((uri (lean4-infoview--edit-uri wedit)))
+    ;; Eglot 1.26 added a SERVER argument in front; each branch is right
+    ;; for some Eglot version, so don't let the compiler check arity.
+    (with-no-warnings
+      (if (>= (car (func-arity 'eglot--apply-workspace-edit)) 3)
+          (eglot--apply-workspace-edit (lean4-infoview--server-for (or uri ""))
+                                       wedit 'lean4-infoview)
+        (eglot--apply-workspace-edit wedit 'lean4-infoview)))))
 
 (defun lean4-infoview--subscribe (id prop method on)
   "Add (ON non-nil) or remove METHOD in the subscription list PROP of page ID."
