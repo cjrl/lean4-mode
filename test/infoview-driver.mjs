@@ -18,8 +18,13 @@ const [url, chrome = 'google-chrome'] = process.argv.slice(2)
 const profile = mkdtempSync(join(tmpdir(), 'lean4-infoview-chrome-'))
 const browser = spawn(chrome, [
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    // Chrome refuses to run as root with its sandbox (e.g. in containers).
+    ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=900,900', url,
-], { stdio: ['ignore', 'ignore', 'ignore'] })
+], { stdio: ['ignore', 'ignore', 'inherit'] })
+browser.on('exit', code => {
+    process.stderr.write(`chrome exited with ${code}\n`)
+})
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 function cleanup() {
@@ -30,7 +35,9 @@ process.on('exit', cleanup)
 
 async function connect() {
     const portFile = join(profile, 'DevToolsActivePort')
-    for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50)
+    // A cold first start (e.g. in CI) can take a while.
+    for (let i = 0; i < 1200 && !existsSync(portFile); i++) await sleep(50)
+    if (!existsSync(portFile)) throw new Error('Chrome did not start (no DevToolsActivePort)')
     const port = readFileSync(portFile, 'utf8').split('\n')[0]
     for (let i = 0; i < 100; i++) {
         const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()

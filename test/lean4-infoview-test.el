@@ -26,10 +26,16 @@
   "Return non-nil if lake, node and Chrome are available."
   (and (executable-find "lake") (executable-find "node") lean4-ivtest-chrome))
 
+(defun lean4-ivtest--driver-log ()
+  "Return the driver's stderr output, for failure messages."
+  (with-current-buffer (get-buffer-create " *infoview-driver-stderr*")
+    (buffer-substring-no-properties (max (point-min) (- (point-max) 3000)) (point-max))))
+
 (defun lean4-ivtest--read (seconds)
   "Read the driver's next reply, waiting up to SECONDS."
   (let ((deadline (+ (float-time) seconds)))
-    (while (and (null lean4-ivtest--lines) (< (float-time) deadline))
+    (while (and (null lean4-ivtest--lines) (< (float-time) deadline)
+                (process-live-p lean4-ivtest--driver))
       (accept-process-output nil 0.05))
     (when-let* ((line (pop lean4-ivtest--lines)))
       (json-parse-string line :object-type 'plist :false-object nil :null-object nil))))
@@ -38,7 +44,8 @@
   "Send the driver command CMD with ARGS and return its reply."
   (process-send-string lean4-ivtest--driver
                        (concat (json-serialize (append (list :cmd cmd) args)) "\n"))
-  (or (lean4-ivtest--read 120) (ert-fail "No reply from the browser driver")))
+  (or (lean4-ivtest--read 120)
+      (ert-fail (format "No reply from the browser driver:\n%s" (lean4-ivtest--driver-log)))))
 
 (defun lean4-ivtest-eval (code)
   "Evaluate the JavaScript CODE in the page and return its value."
@@ -88,8 +95,9 @@ WHAT describes the condition in failure messages."
                  :filter (lambda (_proc string)
                            (setq lean4-ivtest--lines
                                  (append lean4-ivtest--lines (split-string string "\n" t))))))
-          (unless (plist-get (lean4-ivtest--read 60) :ready)
-            (ert-fail "The browser driver did not start"))
+          (unless (plist-get (lean4-ivtest--read 120) :ready)
+            (ert-fail (format "The browser driver did not start:\n%s"
+                              (lean4-ivtest--driver-log))))
           (lean4-ivtest-wait-for "leanKeys.text().includes('⊢')" "the first goals"))))
     (add-hook 'kill-emacs-hook
               (lambda ()
