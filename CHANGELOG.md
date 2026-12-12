@@ -36,6 +36,12 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   previous indentation step.
 - `lean4-indent-offset` (it was documented but did not exist).
 
+### Fixed
+- Evil's `o`/`O` after a top-level line (an `import`, `open`, a finished
+  `def`, ...) indented the new line by 2: when the context indentation was
+  0, the cycling indenter took over. Now only an explicit TAB on a blank
+  line at column 0 cycles.
+
 ## [1.4.0] - 2026-12-11
 
 Measured with `make bench` on a 1565-line Mathlib file
