@@ -66,6 +66,11 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   show their fallback text (e.g. "[apply]").
 
 ### Notes
+- With a working GPU (seen with NVIDIA), WebKitGTK's DMA-BUF renderer makes
+  Emacs abort when an xwidget is created, even with the patch below. Set
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` in Emacs's environment (it must be in
+  the process environment before WebKit starts; `setenv` from Lisp is too
+  late), or patch `Fmake_xwidget` to `g_setenv` it.
 - Emacs 30 refuses to build xwidgets against WebKitGTK ≥ 2.41.92. Upstream
   fixed this on master in `4e855f90d1` ("xwidgets: re-enable with newer
   webkit2gtk", bug#80728) by turning off hardware acceleration; that patch

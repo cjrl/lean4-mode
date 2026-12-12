@@ -44,7 +44,10 @@ Emacs (and evil) bindings:
 
 Emacs 30 refuses to build xwidgets against WebKitGTK 2.42 and later. The fix
 from Emacs master ([`4e855f90d1`](https://github.com/emacs-mirror/emacs/commit/4e855f90d1))
-applies cleanly to the `emacs-30` branch.
+applies cleanly to the `emacs-30` branch. With a working GPU (seen with
+NVIDIA), WebKit's DMA-BUF renderer then makes Emacs abort when the
+infoview opens; start Emacs with `WEBKIT_DISABLE_DMABUF_RENDERER=1` in its
+environment to avoid it.
 
 ### Fast
 
