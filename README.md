@@ -15,18 +15,24 @@ removes friction from everyday editing.
 
 ### The VS Code infoview
 
-`M-x lean4-infoview-toggle` shows the infoview the VS Code extension uses
-(the `@leanprover/infoview` package): recursive hovers, goal diffs and
-filters, interactive messages, the trace explorer, "Try this" buttons,
-pinning, and user widgets such as ProofWidgets and `#html`.
+This is not a reimplementation. `M-x lean4-infoview-toggle` runs the
+infoview from [`@leanprover/infoview`](https://www.npmjs.com/package/@leanprover/infoview),
+the npm package the VS Code extension itself uses, so you get the same
+recursive hovers, goal diffs and filters, interactive messages, trace
+explorer, "Try this" buttons, pinning, and user widgets such as
+ProofWidgets and `#html`.
+
+The infoview is optional. Without it, everything works through plain
+Eglot as in other `lean4-mode` versions: Flymake diagnostics, eldoc hovers
+and the built-in goal buffer (below).
 
 ![Nested hovers in the infoview: the type and documentation of Subsingleton](doc/images/infoview-hover.png)
 
 Emacs hosts the page itself and relays its requests to the Lean server
 through Eglot. With an Emacs built with xwidgets, the infoview opens in a
 side window; otherwise it opens in a Chrome/Chromium app window, or in
-your default browser if neither is installed. The
-infoview package is downloaded from npm on first use, pinned to a version
+your default browser if neither is installed. The package is downloaded
+from npm on first use (this needs `tar`, not Node.js), pinned to a version
 and verified against its checksum.
 
 Its keys work in the browser window directly, and in the xwidget buffer as
@@ -79,7 +85,7 @@ the symbol at point (`∀  \forall \all`).
 
 ### The built-in goal buffer
 
-`C-c C-i` shows goals and messages in an ordinary Emacs buffer, which works
+The Emacs-native alternative to the infoview. `C-c C-i` shows goals and messages in an ordinary Emacs buffer, which works
 in a terminal too. With `lean4-info-plain` set to `nil` it also shows goal
 diffs, hides instances, types or inaccessible names on request
 (`lean4-info-toggle-filter`), and `M-.` on any term jumps to its definition.
