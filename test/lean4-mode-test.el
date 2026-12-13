@@ -1682,5 +1682,21 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
       (should (eq (plist-get (eglot-initialization-options server) :hasWidgets)
                   :json-false)))))
 
+(ert-deftest lean4-adopt-file-only-outside-projects ()
+  "Files outside Lean projects are handed to the server; others are not."
+  (let* ((eglot--servers-by-xrefed-file (make-hash-table :test 'equal))
+         (outside (make-temp-file "lean4-core" nil ".lean"))
+         (project (make-temp-file "lean4-proj" t))
+         (inside (expand-file-name "A.lean" project)))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "lean-toolchain" project) (insert "x"))
+          (lean4-adopt-file outside 'server)
+          (lean4-adopt-file inside 'server)
+          (should (eq (gethash (expand-file-name outside) eglot--servers-by-xrefed-file) 'server))
+          (should-not (gethash inside eglot--servers-by-xrefed-file)))
+      (delete-file outside)
+      (delete-directory project t))))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here

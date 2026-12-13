@@ -116,6 +116,8 @@ WHAT describes the condition in failure messages."
      (lean4-ivtest--setup)
      (with-current-buffer lean4-ivtest--buffer
        (set-window-buffer (selected-window) lean4-ivtest--buffer)
+       ;; An earlier test may have left the infoview on another file.
+       (setq lean4-infoview--last-buffer lean4-ivtest--buffer)
        ;; Leave the page without hovers from an earlier test.
        (lean4-ivtest-eval "(async () => { while (leanKeys.depth() > 0) await leanKeys.close(); return true })()")
        ,@body)))
@@ -142,6 +144,45 @@ WHAT describes the condition in failure messages."
                            "the goals at exact hq")
     (lean4-ivtest-move-to "exact h2")
     (lean4-ivtest-wait-for "leanKeys.text().includes('h2 : b = c')" "the goals at exact h2")))
+
+(ert-deftest lean4-ivtest-follows-a-newly-visited-file ()
+  "Visiting another Lean file switches the infoview to it."
+  (lean4-ivtest-with-infoview
+    (let ((other (find-file-noselect
+                  (expand-file-name "Demo/User.lean" (lean4-itest--project)))))
+      (unwind-protect
+          (with-current-buffer other
+            (set-window-buffer (selected-window) other)
+            (run-hooks 'post-command-hook)
+            (lean4-itest--wait-until #'eglot-current-server "server for User.lean")
+            (lean4-itest--goto "rfl")
+            ;; What the idle timer set up by the post-command hook does.
+            (run-hooks 'post-command-hook)
+            (lean4-infoview-send-cursor)
+            (lean4-ivtest-wait-for "leanKeys.text().includes('User.lean') && leanKeys.text().includes('helper = 1')"
+                                   "the goals in User.lean"))
+        (kill-buffer other)))))
+
+(ert-deftest lean4-ivtest-follows-into-core-library ()
+  "After jumping into the toolchain's sources the infoview follows."
+  (lean4-ivtest-with-infoview
+    (lean4-itest--goto "Nat.succ")
+    (forward-char 4)
+    (let ((server (eglot-current-server))
+          (xref-prompt-for-identifier nil))
+      (call-interactively #'xref-find-definitions)
+      (unwind-protect
+          (progn
+            (should (string-match-p "/src/lean/" (buffer-file-name)))
+            (should (eq (eglot-current-server) server))
+            (run-hooks 'post-command-hook)
+            (lean4-infoview-send-cursor)
+            (lean4-ivtest-wait-for
+             (format "leanKeys.text().includes(%s)"
+                     (json-serialize (file-name-nondirectory (buffer-file-name))))
+             "the core library file in the infoview"))
+        (unless (eq (current-buffer) lean4-ivtest--buffer)
+          (kill-buffer (current-buffer)))))))
 
 (ert-deftest lean4-ivtest-messages-at-the-cursor ()
   (lean4-ivtest-with-infoview

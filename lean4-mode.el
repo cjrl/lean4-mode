@@ -415,6 +415,10 @@ Invokes `lean4-mode-hook'."
     ('quail (require 'lean4-input)
             (set-input-method "Lean")))
   (setq-local eglot-send-changes-idle-time lean4-send-changes-delay)
+  ;; Files outside any project reached by going to a definition (the
+  ;; Lean core library in the toolchain, say) are managed by the server
+  ;; of the buffer we came from; see `lean4-adopt-file'.
+  (setq-local eglot-extend-to-xref t)
   (setq-local indent-line-function 'lean4-indent-line)
   (setq-local indent-region-function #'lean4-indent-region)
   (when lean4-import-completion
@@ -439,6 +443,17 @@ Invokes `lean4-mode-hook'."
           (progn
             (eglot-ensure)
             (add-hook 'before-save-hook #'lean4-whitespace-cleanup nil 'local))))))
+
+(defun lean4-adopt-file (file server)
+  "Let SERVER manage FILE when it is outside any Lean project.
+This is for definitions in files such as the toolchain's own
+sources, which have no `lean-toolchain' above them: when visited,
+they are elaborated by SERVER, so goals, hovers and the infoview
+work there too.  Eglot does the same for `xref-find-definitions'
+when `eglot-extend-to-xref' is non-nil (it is in Lean buffers);
+this covers jumps made by other means."
+  (when (and file server (not (stringp (lean4--find-root file))))
+    (puthash (expand-file-name file) server eglot--servers-by-xrefed-file)))
 
 (defun lean4--version ()
   "Return Lean version as a list `(MAJOR MINOR PATCH)'."

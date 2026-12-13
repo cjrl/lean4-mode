@@ -53,6 +53,7 @@ This mode is only used in temporary buffers, for fontification."
   (set (make-local-variable 'font-lock-defaults) lean4-info-font-lock-defaults))
 
 (declare-function lean4--idle-invalidate "lean4-mode")
+(declare-function lean4-adopt-file "lean4-mode")
 (declare-function lean4-abbrev-eldoc-function "lean4-abbrev")
 
 (defun lean4-ensure-info-buffer (buffer)
@@ -601,6 +602,7 @@ and inaccessible hypotheses, and showing goal diffs."
          (range (or (plist-get link :targetSelectionRange)
                     (plist-get link :targetRange)))
          (start (plist-get range :start)))
+    (lean4-adopt-file (eglot-uri-to-path uri) lean4--rpc-server)
     (xref-make summary
                (xref-make-file-location (eglot-uri-to-path uri)
                                         (1+ (plist-get start :line))

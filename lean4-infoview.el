@@ -53,6 +53,7 @@
 
 (declare-function lean4--lean-server-p "lean4-mode")
 (declare-function lean4-refresh-file-dependencies "lean4-mode")
+(declare-function lean4-adopt-file "lean4-mode")
 (declare-function xwidget-webkit-browse-url "xwidget")
 (declare-function xwidget-webkit-execute-script "xwidget")
 (declare-function xwidget-webkit-current-session "xwidget")
@@ -691,6 +692,8 @@ Lean buffer the infoview follows."
          (window (or (and (buffer-live-p lean4-infoview--last-buffer)
                           (get-buffer-window lean4-infoview--last-buffer t))
                      (selected-window))))
+    (lean4-adopt-file path (ignore-errors
+                             (lean4-infoview--server-for (plist-get show :uri))))
     (select-window window)
     (xref-push-marker-stack)
     (find-file path)
@@ -795,6 +798,15 @@ CONNECTION, METHOD and PARAMS are those of `jsonrpc-notify'."
             (setq lean4-infoview--last-location loc)
             (lean4-infoview--broadcast "changedCursorLocation" loc)))))))
 
+(defun lean4-infoview--buffer-managed ()
+  "Follow a Lean buffer shown in the selected window once Eglot manages it.
+A newly visited file may get its server only after the command that
+visited it, so `lean4-infoview--post-command' could not yet send its
+position; without this the infoview would wait for the next command."
+  (when (and (bound-and-true-p eglot--managed-mode)
+             (eq (current-buffer) (window-buffer (selected-window))))
+    (lean4-infoview--post-command)))
+
 (defun lean4-infoview--post-command ()
   "Follow point in Lean buffers."
   (when (and (derived-mode-p 'lean4-mode) buffer-file-name
@@ -820,6 +832,7 @@ CONNECTION, METHOD and PARAMS are those of `jsonrpc-notify'."
                                 :sentinel #'lean4-infoview--sentinel))
     (add-hook 'post-command-hook #'lean4-infoview--post-command)
     (add-hook 'eglot-connect-hook #'lean4-infoview--server-connected)
+    (add-hook 'eglot-managed-mode-hook #'lean4-infoview--buffer-managed)
     (advice-add 'eglot-handle-notification :before #'lean4-infoview--notification-advice)
     (advice-add 'jsonrpc-notify :before #'lean4-infoview--client-notification-advice))
   (when (derived-mode-p 'lean4-mode)
@@ -852,6 +865,7 @@ CONNECTION, METHOD and PARAMS are those of `jsonrpc-notify'."
   (setq lean4-infoview--server nil)
   (remove-hook 'post-command-hook #'lean4-infoview--post-command)
   (remove-hook 'eglot-connect-hook #'lean4-infoview--server-connected)
+  (remove-hook 'eglot-managed-mode-hook #'lean4-infoview--buffer-managed)
   (advice-remove 'eglot-handle-notification #'lean4-infoview--notification-advice)
   (advice-remove 'jsonrpc-notify #'lean4-infoview--client-notification-advice))
 

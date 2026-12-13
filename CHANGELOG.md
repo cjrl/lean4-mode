@@ -16,6 +16,15 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   Flymake and the goal buffer don't show trace contents; set it to `nil`
   for plain-text traces, at the cost of message widgets in the infoview.
 
+### Fixed
+- Going to a definition outside any Lean project (the core library in
+  the toolchain, say) left that file without a server, so it had no
+  goals, hovers or diagnostics and the infoview could not show it. Such
+  files are now managed by the server of the buffer you came from, for
+  `M-.`, the goal buffer and the infoview's go to definition alike.
+- The infoview now switches to a newly visited Lean file as soon as
+  Eglot manages it, instead of waiting for the next command.
+
 ## [1.6.0] - 2026-12-11
 
 ### Added
