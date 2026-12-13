@@ -4,10 +4,15 @@
 
 # lean4-mode
 
+> An unofficial, experimental fork of
+> [lean4-mode](https://github.com/leanprover-community/lean4-mode). It
+> moves quickly, so please report issues here rather than upstream.
+
 An Emacs major mode for [Lean 4](https://lean-lang.org), built on Eglot.
 This is a fork of the Eglot port of `lean4-mode` (bustercopley → ultronozm →
-ghseeli) that adds the VS Code infoview, makes the mode much faster, and
-removes friction from everyday editing.
+[ghseeli](https://github.com/ghseeli/lean4-mode)) that adds the VS Code
+infoview, makes the mode much faster, and removes friction from everyday
+editing.
 
 ![The Rubik's cube widget from ProofWidgets, in the infoview next to the Lean source](doc/images/infoview-widget.png)
 
