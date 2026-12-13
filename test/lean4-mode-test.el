@@ -205,11 +205,14 @@ no language server is started."
 
 ;;;; Mode activation
 
-(ert-deftest lean4-test-visiting-file-outside-project-starts-no-server ()
+(defun lean4-test--ensured-outside-project (command)
+  "Visit a file outside any project; return how often a server was ensured.
+`lean4-standalone-server-command' is COMMAND."
   (lean4-test-with-temp-dir dir
     (lean4-test-touch dir "Scratch.lean")
     (let ((ensured 0)
-          (inhibit-message t))
+          (inhibit-message t)
+          (lean4-standalone-server-command command))
       (cl-letf (((symbol-function 'eglot-ensure) (lambda () (cl-incf ensured))))
         (let ((buf (find-file-noselect (expand-file-name "Scratch.lean" dir))))
           (unwind-protect
@@ -217,8 +220,14 @@ no language server is started."
                 (should (derived-mode-p 'lean4-mode))
                 (should lean4-abbrev-mode)
                 (should-not current-input-method)
-                (should (= ensured 0)))
+                ensured)
             (kill-buffer buf)))))))
+
+(ert-deftest lean4-test-visiting-file-outside-project-starts-standalone-server ()
+  (should (= (lean4-test--ensured-outside-project '("lean" "--server")) 1)))
+
+(ert-deftest lean4-test-visiting-file-outside-project-without-standalone-command ()
+  (should (= (lean4-test--ensured-outside-project nil) 0)))
 
 (ert-deftest lean4-test-visiting-file-in-project-starts-server ()
   (lean4-test-with-temp-dir dir
@@ -1696,6 +1705,30 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
           (should (eq (gethash (expand-file-name outside) eglot--servers-by-xrefed-file) 'server))
           (should-not (gethash inside eglot--servers-by-xrefed-file)))
       (delete-file outside)
+      (delete-directory project t))))
+
+(ert-deftest lean4-standalone-file-p-decisions ()
+  "Standalone servers are only for unadopted files outside projects."
+  (let* ((eglot--servers-by-xrefed-file (make-hash-table :test 'equal))
+         (lean4-standalone-server-command '("lean" "--server"))
+         (outside (make-temp-file "lean4-scratch" nil ".lean"))
+         (adopted (make-temp-file "lean4-core" nil ".lean"))
+         (project (make-temp-file "lean4-proj" t))
+         (inside (expand-file-name "A.lean" project)))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "lean-toolchain" project) (insert "x"))
+          (lean4-adopt-file adopted 'server)
+          (should (lean4--standalone-file-p outside))
+          (should-not (lean4--standalone-file-p adopted))
+          (should-not (lean4--standalone-file-p inside))
+          (should (equal (lean4--server-command t) '("lean" "--server")))
+          (let ((lean4-server-arguments '("-M" "4096")))
+            (should (equal (lean4--server-command t) '("lean" "--server" "-M" "4096"))))
+          (let ((lean4-standalone-server-command nil))
+            (should-not (lean4--standalone-file-p outside))))
+      (delete-file outside)
+      (delete-file adopted)
       (delete-directory project t))))
 
 (provide 'lean4-mode-test)

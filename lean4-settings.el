@@ -94,6 +94,16 @@ example, (\"-M\" \"16384\" \"-j\" \"8\") sets a 16 GB memory limit and
 eight worker threads."
   :type '(repeat string))
 
+(defcustom lean4-standalone-server-command '("lean" "--server")
+  "Command for the Lean server of files outside any Lean project.
+Such files (a scratch file, say) have no `lean-toolchain' above
+them, so they cannot use `lake serve'; with elan, \"lean\" runs
+the default toolchain, as in VS Code.  One server runs per
+directory.  Set this to nil to start no server for such files.
+`lean4-server-arguments' are appended."
+  :type '(choice (repeat string)
+                 (const :tag "No server outside projects" nil)))
+
 (defcustom lean4-server-has-widgets t
   "Whether to tell the Lean server that the client renders widgets.
 When non-nil, messages carry interactive parts: widgets such as

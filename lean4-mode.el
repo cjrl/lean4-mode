@@ -438,11 +438,18 @@ Invokes `lean4-mode-hook'."
       (electric-indent-local-mode -1))
   ;; (abbrev-mode 1)
   (when buffer-file-truename
-    (let ((lean4--workspace-message-enabled t))
-      (if (lean4-project-find buffer-file-truename)
-          (progn
-            (eglot-ensure)
-            (add-hook 'before-save-hook #'lean4-whitespace-cleanup nil 'local))))))
+    (cond ((stringp (lean4--find-root buffer-file-truename))
+           (eglot-ensure)
+           (add-hook 'before-save-hook #'lean4-whitespace-cleanup nil 'local))
+          ;; A file outside any project, e.g. a scratch file: a server
+          ;; for its directory, with the default toolchain.
+          ((lean4--standalone-file-p buffer-file-truename)
+           (eglot-ensure))
+          ((not (lean4--find-root buffer-file-truename))
+           (unless (gethash (expand-file-name buffer-file-truename)
+                            eglot--servers-by-xrefed-file)
+             (message "Not in a Lean project (no lean-toolchain above it), \
+and `lean4-standalone-server-command' is nil: no Lean server"))))))
 
 (defun lean4-adopt-file (file server)
   "Let SERVER manage FILE when it is outside any Lean project.
@@ -596,17 +603,32 @@ diagnostic message).  This also enables hover popups when
 (put 'eglot-flymake-backend 'flymake-always-safe t)
 
 ;; Eglot init
-(defun lean4--server-command ()
+(defun lean4--server-command (&optional standalone)
   "Return the full server command as a list of strings.
 This is `lean4-server-command', followed by \"--\" and
-`lean4-server-arguments' when the latter is non-nil."
-  (append lean4-server-command
-          (when lean4-server-arguments
-            (cons "--" lean4-server-arguments))))
+`lean4-server-arguments' when the latter is non-nil.  With
+STANDALONE, for a file outside any project, it is
+`lean4-standalone-server-command' followed by the arguments."
+  (if standalone
+      (append lean4-standalone-server-command lean4-server-arguments)
+    (append lean4-server-command
+            (when lean4-server-arguments
+              (cons "--" lean4-server-arguments)))))
+
+(defun lean4--standalone-file-p (file)
+  "Return non-nil if FILE should get a standalone Lean server.
+That is a file outside any Lean project (and not excluded by
+`lean4-workspace-exclusions'), that no project's server has
+adopted (see `lean4-adopt-file'), when
+`lean4-standalone-server-command' is set."
+  (and file lean4-standalone-server-command
+       (null (lean4--find-root file))
+       (not (gethash (expand-file-name file) eglot--servers-by-xrefed-file))))
 
 (defun lean4--server-class-init (&optional _interactive)
   "Return the Eglot contact for the Lean 4 server."
-  (cons 'lean4-eglot-lsp-server (lean4--server-command)))
+  (cons 'lean4-eglot-lsp-server
+        (lean4--server-command (lean4--standalone-file-p buffer-file-name))))
 
 (setq eglot-server-programs (assq-delete-all 'lean4-mode eglot-server-programs))
 (add-to-list 'eglot-server-programs (cons 'lean4-mode #'lean4--server-class-init))

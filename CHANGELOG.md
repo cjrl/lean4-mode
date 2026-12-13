@@ -15,6 +15,10 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   messages as collapsible trees whose plain text is only `(trace)`, so
   Flymake and the goal buffer don't show trace contents; set it to `nil`
   for plain-text traces, at the cost of message widgets in the infoview.
+- Files outside any Lean project (a scratch file, say) get a server:
+  `lean --server` with elan's default toolchain, one per directory, as
+  in VS Code. `lean4-standalone-server-command` sets the command; `nil`
+  restores the old behaviour of starting none.
 
 ### Fixed
 - Going to a definition outside any Lean project (the core library in

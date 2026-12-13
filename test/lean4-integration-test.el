@@ -219,6 +219,55 @@ differ between versions (`eglot-error', `refactor-error', ...)."
     (should (string-search "Nat.add_zero" plain))
     (should-not (string-search "(trace)" plain))))
 
+;; Not `lean4-itest-with-demo': this file is outside any project.
+(ert-deftest lean4-itest-standalone-file-gets-a-server ()
+  "A file outside any Lean project is checked by `lean --server'."
+  (skip-unless (executable-find "lean"))
+  (let* ((dir (make-temp-file "lean4-scratch" t))
+         (file (expand-file-name "Scratch.lean" dir))
+         buf)
+    (with-temp-file file
+      (insert "theorem t : 1 + 1 = 2 := rfl\n#eval undefinedThing\n"))
+    (should-not (lean4--find-root file))
+    (setq buf (find-file-noselect file))
+    (unwind-protect
+        (with-current-buffer buf
+          (set-window-buffer (selected-window) buf)
+          (run-hooks 'post-command-hook)
+          (lean4-itest--wait-until #'eglot-current-server "a standalone server")
+          (should (equal (seq-take (process-command
+                                    (jsonrpc--process (eglot-current-server)))
+                                   2)
+                         '("lean" "--server")))
+          (lean4-itest--wait-until
+           (lambda () (seq-some #'lean4-itest--error-p (flymake-diagnostics)))
+           "diagnostics in the scratch file")
+          (should (string-match-p
+                   "undefinedThing"
+                   (flymake-diagnostic-text
+                    (seq-find #'lean4-itest--error-p (flymake-diagnostics))))))
+      (let ((server (with-current-buffer buf (eglot-current-server))))
+        (kill-buffer buf)
+        (when server
+          (let ((inhibit-message t))
+            (ignore-errors (eglot-shutdown server)))))
+      (delete-directory dir t))))
+
+(ert-deftest lean4-itest-no-standalone-server-when-disabled ()
+  "With `lean4-standalone-server-command' nil, no server starts."
+  (let* ((lean4-standalone-server-command nil)
+         (dir (make-temp-file "lean4-scratch" t))
+         (file (expand-file-name "Scratch.lean" dir))
+         buf)
+    (with-temp-file file (insert "#check Nat\n"))
+    (setq buf (find-file-noselect file))
+    (unwind-protect
+        (with-current-buffer buf
+          (run-hooks 'post-command-hook)
+          (should-not (eglot-current-server)))
+      (kill-buffer buf)
+      (delete-directory dir t))))
+
 (ert-deftest lean4-itest-lake-build-errors-are-navigable ()
   (skip-unless (executable-find "lake"))
   (let* ((default-directory (lean4-itest--project))

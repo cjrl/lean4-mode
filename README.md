@@ -137,8 +137,10 @@ With Elpaca, use the same `:host`, `:repo` and `:files`. With Doom, add to
   :recipe (:host github :repo "cjrl/lean4-mode" :files ("*.el" "data")))
 ```
 
-Visiting a `.lean` file enables `lean4-mode`; inside a Lean project (a
-directory with a `lean-toolchain` file) it also starts the server.
+Visiting a `.lean` file enables `lean4-mode` and starts the server: `lake
+serve` inside a Lean project (a directory with a `lean-toolchain` file),
+or `lean --server` with elan's default toolchain for a file outside any
+project, such as a scratch file, as in VS Code.
 
 ## Key bindings
 
@@ -162,6 +164,7 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 | `lean4-server-arguments`         | `nil`              | flags for the server, e.g. `("-M" "16384")` |
 | `lean4-infoview-display`         | `auto`             | `xwidget`, `browser` or `none`              |
 | `lean4-server-has-widgets`       | `t`                | `nil` for plain-text traces in Flymake      |
+| `lean4-standalone-server-command`| `("lean" "--server")` | server outside projects; `nil` for none  |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-input-method`             | `abbrev`           | `quail` for the old input method            |
 | `lean4-abbrev-user-abbreviations`| `nil`              | your own abbreviations                      |
