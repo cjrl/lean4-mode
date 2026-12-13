@@ -186,3 +186,37 @@ make bench FILE=/path/to/File.lean   # measure overhead on a real file
 needs a graphical Emacs built with xwidgets.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
+## How the infoview works
+
+`@leanprover/infoview` is a React app that talks to its editor through two
+interfaces: the page calls the editor through `EditorApi`
+(`sendClientRequest`, `insertText`, `showDocument`, `createRpcSession`, ...)
+and the editor calls the page through `InfoviewApi` (`serverNotification`,
+`changedCursorLocation`, `serverRestarted`, ...). In VS Code these travel
+over the webview's `postMessage`; here they travel over HTTP on localhost.
+
+- Emacs runs a small web server (`make-network-process`) that serves the
+  page and the package's prebuilt `dist/` files.
+- In the page, [`data/infoview/client.js`](data/infoview/client.js) passes
+  an `EditorApi` to the package's own `loadRenderInfoview`. Each call
+  becomes a `POST /api`; replies and calls from Emacs arrive on a
+  Server-Sent Events stream, `GET /events`.
+- Emacs maps each call onto Eglot's connection: `sendClientRequest`
+  becomes an LSP request (hovers, goals, widget RPC calls),
+  `createRpcSession` connects an RPC session and keeps it alive,
+  `insertText`/`applyEdit` edit the buffer ("Try this"), `showDocument`
+  jumps to a definition.
+- Advice on `eglot-handle-notification` and `jsonrpc-notify` copies server
+  notifications (diagnostics, progress) and Emacs's own `didOpen`/`didChange`
+  to the page, and a post-command hook sends cursor moves. The Lean server
+  sees a single client.
+
+The page is an ordinary URL, so an xwidget buffer or any browser can show
+it. In an xwidget buffer Emacs owns the keyboard: the keys in the table
+above run [`data/infoview/keys.js`](data/infoview/keys.js) in the page.
+
+Most of the work was in timing: the page reports ready only after React's
+first effects run (otherwise early events are lost), calls into the page
+run one at a time and in order, as in VS Code, and the server keeps
+connections alive and handles several requests per read.
