@@ -7,6 +7,15 @@ This fork is based on [ghseeli/lean4-mode](https://github.com/ghseeli/lean4-mode
 at commit `1d83698`, itself the Eglot port of `lean4-mode`
 (bustercopley → ultronozm → ghseeli).
 
+## [Unreleased]
+
+### Added
+- `lean4-server-has-widgets` (default `t`) decides whether the server is
+  told the client renders widgets. With it on, the server sends trace
+  messages as collapsible trees whose plain text is only `(trace)`, so
+  Flymake and the goal buffer don't show trace contents; set it to `nil`
+  for plain-text traces, at the cost of message widgets in the infoview.
+
 ## [1.6.0] - 2026-12-11
 
 ### Added

@@ -184,6 +184,41 @@ differ between versions (`eglot-error', `refactor-error', ...)."
       (let ((command (process-command (jsonrpc--process (eglot-current-server)))))
         (should (equal (last command 3) '("--" "-M" "4096")))))))
 
+(defun lean4-itest--trace-text (has-widgets)
+  "Return the Flymake texts for a simp trace, with HAS-WIDGETS."
+  (let* ((lean4-server-has-widgets has-widgets)
+         (file (expand-file-name "TraceText.lean" (lean4-itest--project)))
+         buf)
+    (with-temp-file file
+      (insert "set_option trace.Meta.Tactic.simp.rewrite true in\n"
+              "example (n : Nat) : n + 0 = n := by\n  simp\n"))
+    (setq buf (find-file-noselect file))
+    (unwind-protect
+        (with-current-buffer buf
+          (set-window-buffer (selected-window) buf)
+          (run-hooks 'post-command-hook)
+          (lean4-itest--wait-until #'eglot-current-server "server connection")
+          (lean4-itest--wait-until
+           (lambda ()
+             (seq-some (lambda (d) (string-match-p "trace\\|Meta.Tactic"
+                                                   (flymake-diagnostic-text d)))
+                       (flymake-diagnostics)))
+           "trace diagnostic")
+          (mapconcat #'flymake-diagnostic-text (flymake-diagnostics) "\n"))
+      (let ((server (with-current-buffer buf (eglot-current-server))))
+        (kill-buffer buf)
+        (when server
+          (let ((inhibit-message t))
+            (ignore-errors (eglot-shutdown server))))))))
+
+(ert-deftest lean4-itest-has-widgets-controls-trace-text ()
+  "Without `hasWidgets', Flymake shows trace contents, not \"(trace)\"."
+  (skip-unless (executable-find "lake"))
+  (should (string-search "(trace)" (lean4-itest--trace-text t)))
+  (let ((plain (lean4-itest--trace-text nil)))
+    (should (string-search "Nat.add_zero" plain))
+    (should-not (string-search "(trace)" plain))))
+
 (ert-deftest lean4-itest-lake-build-errors-are-navigable ()
   (skip-unless (executable-find "lake"))
   (let* ((default-directory (lean4-itest--project))

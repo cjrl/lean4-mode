@@ -94,6 +94,20 @@ example, (\"-M\" \"16384\" \"-j\" \"8\") sets a 16 GB memory limit and
 eight worker threads."
   :type '(repeat string))
 
+(defcustom lean4-server-has-widgets t
+  "Whether to tell the Lean server that the client renders widgets.
+When non-nil, messages carry interactive parts: widgets such as
+`#html' output and the \"[apply]\" button of \"Try this\", and
+collapsible trace trees.  The infoview (`lean4-infoview-toggle')
+renders these, as in VS Code.  The server then sends plain-text
+clients only a \"(trace)\" placeholder for each trace node, so
+Flymake and the native goal buffer do not show trace contents.
+
+Set this to nil to see full trace text in Flymake and the goal
+buffer, at the cost of message widgets in the infoview.  Takes
+effect when the server next starts (\\[eglot-reconnect])."
+  :type 'boolean)
+
 (defcustom lean4-indent-offset 2
   "Number of columns of one indentation step."
   :type 'integer)

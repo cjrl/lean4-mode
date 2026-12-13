@@ -15,17 +15,17 @@ removes friction from everyday editing.
 
 ### The VS Code infoview
 
-`M-x lean4-infoview-open` shows the infoview the VS Code extension uses (the
-`@leanprover/infoview` package), so everything it supports works:
-recursive hovers, goal diffs and filters, interactive messages, the trace
-explorer, "Try this" buttons, pinning, and user widgets such as ProofWidgets
-and `#html`.
+`M-x lean4-infoview-toggle` shows the infoview the VS Code extension uses
+(the `@leanprover/infoview` package): recursive hovers, goal diffs and
+filters, interactive messages, the trace explorer, "Try this" buttons,
+pinning, and user widgets such as ProofWidgets and `#html`.
 
 ![Nested hovers in the infoview: the type and documentation of Subsingleton](doc/images/infoview-hover.png)
 
 Emacs hosts the page itself and relays its requests to the Lean server
 through Eglot. With an Emacs built with xwidgets, the infoview opens in a
-side window; otherwise it opens in a Chrome/Chromium app window. The
+side window; otherwise it opens in a Chrome/Chromium app window, or in
+your default browser if neither is installed. The
 infoview package is downloaded from npm on first use, pinned to a version
 and verified against its checksum.
 
@@ -35,11 +35,14 @@ Emacs (and evil) bindings:
 | Key           | Action                                   |
 |---------------|------------------------------------------|
 | `j` / `k`     | next / previous term                     |
+| `w` / `b`     | next / previous sibling term             |
+| `gg` / `G`    | first / last term                        |
 | `l` / `h`     | into / out of a term                     |
 | `K`, `RET`    | show the type; again inside it to nest   |
 | `q`, `ESC`    | close the innermost hover                |
 | `gd`          | go to definition (opens it in Emacs)     |
 | `y`           | copy the term                            |
+| `za`, `TAB`   | fold / unfold a section                  |
 | `P`, `A`, `c` | pin, all messages, copy goals to comment |
 
 Emacs 30 refuses to build xwidgets against WebKitGTK 2.42 and later. The fix
@@ -51,11 +54,10 @@ environment to avoid it.
 
 ### Fast
 
-- Opening a 1500-line Mathlib file costs about 45 ms of Emacs time while it
-  elaborates (597 ms before), and receives less than half the data from the
-  server: the mode
-  asks for incremental diagnostics, caches buffer lookups and skips
-  redraws that would not change anything.
+- While a 1500-line Mathlib file elaborates, Emacs spends about 45 ms
+  handling server messages (597 ms before) and receives less than half
+  the data: the mode asks for incremental diagnostics, caches buffer
+  lookups and skips redraws that would not change anything.
 - Edits reach the server after 0.1 s instead of Eglot's 0.5 s, so Lean
   starts checking sooner.
 - `import` lines complete locally, one name segment at a time. In a
@@ -71,8 +73,9 @@ are replaced when you type a character that cannot continue them.
 you can add your own.
 
 This does not use an input method, so it works with evil, key-chord and
-any completion UI. It also works in minibuffer prompts and in isearch, and
-eldoc shows how to type the symbol at point (`∀  \forall \all`).
+any completion UI. It also works in minibuffer prompts and isearch started
+from a Lean buffer (`lean4-abbrev-elsewhere`), and eldoc shows how to type
+the symbol at point (`∀  \forall \all`).
 
 ### The built-in goal buffer
 
@@ -83,11 +86,18 @@ diffs, hides instances, types or inaccessible names on request
 
 A ✓ in the fringe marks each declaration whose proof is complete.
 
+Trace messages (`set_option trace.… true`) show only as `(trace)` here and
+in Flymake, because the server sends traces as collapsible trees to clients
+that render widgets; expand them in the infoview, or set
+`lean4-server-has-widgets` to `nil` to get plain text everywhere (this
+also removes message widgets from the infoview).
+
 ### Editing
 
-- RET indents from context: deeper after `by`, `:=`, `where`, `=>` and
-  similar, to the content of a `·` bullet, and as Mathlib does for
-  continued signatures. DEL in indentation removes one step.
+- RET and evil's `o`/`O` indent from context: deeper after `by`, `:=`,
+  `where`, `=>` and similar, to the content of a `·` bullet, and as
+  Mathlib does for continued signatures. TAB cycles through the other
+  sensible positions; DEL in indentation removes one step.
 - When a file's imports go stale, a header line offers to rebuild them.
 
 ### Project commands
@@ -121,7 +131,8 @@ With Elpaca, use the same `:host`, `:repo` and `:files`. With Doom, add to
   :recipe (:host github :repo "cjrl/lean4-mode" :files ("*.el" "data")))
 ```
 
-Visiting a `.lean` file enables `lean4-mode` and starts the server.
+Visiting a `.lean` file enables `lean4-mode`; inside a Lean project (a
+directory with a `lean-toolchain` file) it also starts the server.
 
 ## Key bindings
 
@@ -144,10 +155,13 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 |----------------------------------|--------------------|---------------------------------------------|
 | `lean4-server-arguments`         | `nil`              | flags for the server, e.g. `("-M" "16384")` |
 | `lean4-infoview-display`         | `auto`             | `xwidget`, `browser` or `none`              |
+| `lean4-server-has-widgets`       | `t`                | `nil` for plain-text traces in Flymake      |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-input-method`             | `abbrev`           | `quail` for the old input method            |
 | `lean4-abbrev-user-abbreviations`| `nil`              | your own abbreviations                      |
 | `lean4-stale-imports-action`     | `notify`           | `restart` to rebuild imports automatically  |
+| `lean4-send-changes-delay`       | `0.1`              | seconds before edits reach the server       |
+| `lean4-show-goals-accomplished`  | `t`                | the ✓ fringe marks                          |
 | `lean4-indent-offset`            | `2`                | indentation step                            |
 
 ## Development
@@ -158,6 +172,7 @@ make compile      # byte-compile, warnings are errors
 make unit         # unit tests (no Lean needed)
 make integration  # tests against a real `lake serve`
 make infoview     # the infoview in headless Chrome
+make test         # all three
 make bench FILE=/path/to/File.lean   # measure overhead on a real file
 ```
 

@@ -1671,5 +1671,16 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
         (mapc #'kill-buffer bufs)
         (kill-buffer fake)))))
 
+(ert-deftest lean4-server-has-widgets-init-option ()
+  "`lean4-server-has-widgets' decides the hasWidgets init option."
+  ;; A bare instance: initializing a real one would want a process.
+  (let ((server (cl-letf (((symbol-function 'initialize-instance) #'ignore))
+                  (make-instance 'lean4-eglot-lsp-server))))
+    (let ((lean4-server-has-widgets t))
+      (should (eq (plist-get (eglot-initialization-options server) :hasWidgets) t)))
+    (let ((lean4-server-has-widgets nil))
+      (should (eq (plist-get (eglot-initialization-options server) :hasWidgets)
+                  :json-false)))))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here

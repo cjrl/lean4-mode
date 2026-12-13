@@ -600,11 +600,9 @@ This is `lean4-server-command', followed by \"--\" and
   :documentation "Eglot LSP server subclass for the Lean 4 server.")
 
 (cl-defmethod eglot-initialization-options ((_server lean4-eglot-lsp-server))
-  "Tell the Lean server that the client can show widgets.
-With `hasWidgets', messages carry interactive parts such as the
-\"[apply]\" button of \"Try this\" suggestions, which the infoview
-\(see lean4-infoview.el) renders, as in VS Code."
-  (list :hasWidgets t))
+  "Tell the Lean server whether the client can show widgets.
+See `lean4-server-has-widgets'."
+  (list :hasWidgets (if lean4-server-has-widgets t :json-false)))
 
 (cl-defmethod eglot-client-capabilities :around ((_server lean4-eglot-lsp-server))
   "Advertise Lean-specific client capabilities.
