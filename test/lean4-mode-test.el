@@ -1920,9 +1920,7 @@ end
 
 (defun lean4-sticky-test--band ()
   "Return the pinned statement atop the selected window, or nil."
-  (lean4-sticky--update-windows)
-  (when-let* ((ov (cdr (assq (selected-window) lean4-sticky--overlays))))
-    (overlay-get ov 'before-string)))
+  (lean4-sticky-band-string (selected-window)))
 
 (ert-deftest lean4-sticky-band-pins-the-statement ()
   (lean4-sticky-test--with-source
@@ -1936,7 +1934,7 @@ end
                                             (line-beginning-position)))
           (let ((band (lean4-sticky-test--band)))
             (should band)
-            (should (string-prefix-p "theorem long_one {a b : α}\n    (h : a = b)\n[Finite α] :\n    b = a := by\n"
+            (should (string-prefix-p "theorem long_one {a b : α}\n    (h : a = b)\n[Finite α] :\n    b = a := by"
                                      band))
             (should (memq 'lean4-sticky-face
                           (ensure-list (get-text-property 0 'face band)))))
@@ -1951,8 +1949,40 @@ end
                                             (line-beginning-position)))
           (should-not (lean4-sticky-test--band)))
       (lean4-sticky-mode -1))
-    (should-not (seq-some (lambda (ov) (overlay-get ov 'lean4-sticky))
-                          (overlays-in (point-min) (point-max))))))
+    ;; No child frames on a terminal (or in batch).
+    (should-not lean4-sticky--bands)))
+
+(ert-deftest lean4-sticky-keeps-point-out-from-under-the-band ()
+  (lean4-sticky-test--with-source
+    (set-window-buffer (selected-window) (current-buffer))
+    (let ((w (selected-window))
+          (proof (save-excursion (goto-char (lean4-sticky-test--at "subst h"))
+                                 (line-beginning-position)))
+          (theorem (save-excursion (goto-char (lean4-sticky-test--at "theorem long_one"))
+                                   (line-beginning-position))))
+      ;; The 4-line statement is pinned over the proof's first 4 rows.
+      (should (= (lean4-sticky--uncovered w proof)
+                 (save-excursion (goto-char proof) (forward-line 4) (point))))
+      ;; Moving point up under the band scrolls back just enough: `rfl'
+      ;; is the 5th row from the statement's 2nd line, below the band.
+      (set-window-start w proof)
+      (set-window-point w (lean4-sticky-test--at "  rfl"))
+      (let ((this-command 'previous-line))
+        (lean4-sticky--keep-point-visible w))
+      (should (= (window-start w) (save-excursion (goto-char theorem) (forward-line 1) (point))))
+      ;; Up to `subst h': back to the statement, where nothing is pinned.
+      (set-window-point w (lean4-sticky-test--at "  subst"))
+      (let ((this-command 'previous-line))
+        (lean4-sticky--keep-point-visible w))
+      (should (= (window-start w) theorem))
+      ;; Scrolling leaves the window alone and moves point below the band.
+      (set-window-start w proof)
+      (set-window-point w (+ proof 2))
+      (lean4-sticky--keep-point-visible w t)
+      (should (= (window-start w) proof))
+      (should (equal (buffer-substring (line-beginning-position) (line-end-position))
+                     "lemma uses_n : n = n := rfl"))
+      (should (= (current-column) 2)))))
 
 (ert-deftest lean4-sticky-band-keeps-faces-and-elides ()
   (with-temp-buffer

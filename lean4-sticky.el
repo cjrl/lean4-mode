@@ -29,7 +29,9 @@
 ;;   window, in the buffer's own colours; long statements keep their
 ;;   first lines and their conclusion.  Clicking the band goes to the
 ;;   statement.  VS Code's "sticky scroll" pins only the first line of
-;;   each scope, which in Mathlib style is rarely the conclusion.
+;;   each scope, which in Mathlib style is rarely the conclusion.  The
+;;   band floats over the text in a child frame, so it needs a
+;;   graphical display.
 ;;
 ;; Both come from a scan of the buffer's top-level commands (no server
 ;; needed), cached until the buffer changes and rebuilt when idle.
@@ -432,8 +434,32 @@ window's width changes."
 
 ;;;; The sticky statement
 
-(defvar-local lean4-sticky--overlays nil
-  "Alist of (WINDOW . OVERLAY) of the pinned statements in this buffer.")
+;; The band floats over the top of the window in a child frame, the way
+;; VS Code draws its sticky lines over the editor.  Text in the window
+;; itself (an overlay string, say) would push the buffer down whenever
+;; the band appeared or changed size, and line-wise scrolling would step
+;; through the band's rows instead of the buffer's.  Child frames need a
+;; graphical display; on a terminal only the header line is shown.
+
+(defvar lean4-sticky--bands nil
+  "Alist of (WINDOW . STATE) for the bands, in all buffers.
+STATE is a plist: :buffer, the buffer WINDOW showed; :frame, the child
+frame; :band-buffer, the buffer it shows; :key, what it shows;
+:height, its height in pixels; :geometry, where it is.")
+
+(defvar-local lean4-sticky--band-window nil
+  "In a band's buffer: the window the band belongs to.")
+
+(defvar-local lean4-sticky--band-target nil
+  "In a band's buffer: where clicking the band goes.")
+
+(defvar-local lean4-sticky--last-start nil
+  "The selected window's start before the current command.")
+
+(defvar lean4-sticky--pending nil
+  "Windows whose band to update once redisplay is done.")
+
+(defvar lean4-sticky--pending-timer nil)
 
 (defun lean4-sticky--fontified (beg end)
   "Return the text from BEG to END with only its faces, as displayed.
@@ -456,108 +482,433 @@ kept; other properties are dropped."
                                 (overlay-get ov 'face) nil s)))
     s))
 
-(defun lean4-sticky--elide (lines)
-  "Return LINES cut to `lean4-sticky-max-lines', keeping the last line."
-  (let ((max (max 2 lean4-sticky-max-lines))
-        (n (length lines)))
+(defun lean4-sticky--max-lines (window)
+  "Return the most lines of a band atop WINDOW.
+That is `lean4-sticky-max-lines', but at most a third of the window."
+  (max 2 (min lean4-sticky-max-lines
+              (/ (window-body-height window) 3))))
+
+(defun lean4-sticky--elide (lines max)
+  "Return LINES cut to MAX lines, keeping the last line.
+LINES are (LINE-NUMBER . TEXT); the marker for the elided lines has no
+line number."
+  (let ((n (length lines)))
     (if (<= n max)
         lines
       (append (seq-take lines (- max 2))
-              (list (propertize (format "    ⋯ %d more lines" (- n (1- max)))
-                                'face 'shadow))
+              (list (cons nil (propertize (format "    ⋯ %d more lines" (- n (1- max)))
+                                          'face 'shadow)))
               (last lines)))))
+
+(defun lean4-sticky--decl-bol (decl)
+  "Return the start of the line where DECL begins."
+  (save-excursion (goto-char (lean4-sticky-cmd-start decl))
+                  (line-beginning-position)))
+
+(defun lean4-sticky--band-rows (decl window)
+  "Return how many lines the band for DECL has atop WINDOW."
+  (min (count-lines (lean4-sticky--decl-bol decl) (lean4-sticky-cmd-stmt-end decl))
+       (lean4-sticky--max-lines window)))
+
+(defun lean4-sticky--line-number (window line)
+  "Return the number of LINE, formatted like WINDOW's line numbers.
+Return \"\" if WINDOW has none.
+LINE nil gives a blank of the same width."
+  (with-selected-window window
+    (if (not display-line-numbers)
+        ""
+      (let* ((area (line-number-display-width t))
+             (cw (default-font-width))
+             (num (if line (number-to-string line) "")))
+        (concat (propertize " " 'display
+                            `(space :align-to (,(max 0 (- area (* (1+ (length num)) cw))))))
+                (propertize num 'face 'line-number)
+                (propertize " " 'display `(space :align-to (,area))))))))
 
 (defun lean4-sticky-band (decl window)
   "Return the string pinning the statement of DECL atop WINDOW."
-  (let* ((text (lean4-sticky--fontified
-                (save-excursion (goto-char (lean4-sticky-cmd-start decl))
-                                (line-beginning-position))
-                (lean4-sticky-cmd-stmt-end decl)))
-         (lines (lean4-sticky--elide (split-string text "\n")))
-         (map (make-sparse-keymap))
-         (start (lean4-sticky-cmd-start decl))
-         (band (mapconcat #'identity lines "\n")))
-    (define-key map [mouse-1]
-                (lambda (event)
-                  (interactive "e")
-                  (select-window (posn-window (event-start event)))
-                  (push-mark)
-                  (goto-char start)
-                  (recenter 0)))
-    (setq band (concat band "\n"))
+  (let* ((beg (lean4-sticky--decl-bol decl))
+         (first (line-number-at-pos beg))
+         (i -1)
+         (lines (lean4-sticky--elide
+                 (mapcar (lambda (text) (cons (+ first (cl-incf i)) text))
+                         (split-string (lean4-sticky--fontified
+                                        beg (lean4-sticky-cmd-stmt-end decl))
+                                       "\n"))
+                 (lean4-sticky--max-lines window)))
+         (band (mapconcat (lambda (cell)
+                            (concat (lean4-sticky--line-number window (car cell))
+                                    (cdr cell)))
+                          lines "\n")))
     (add-face-text-property 0 (length band) 'lean4-sticky-face t band)
-    (add-text-properties 0 (length band)
-                         (list 'keymap map 'mouse-face 'highlight
-                               'help-echo "mouse-1: go to the statement"
-                               'display-line-numbers-disable t)
-                         band)
-    (concat band
-            (if (display-graphic-p (window-frame window))
-                ;; A thin rule, like the shadow under VS Code's sticky scroll.
-                (concat (propertize " " 'display '(space :align-to right)
-                                    'face '(:inherit lean4-sticky-separator-face
-                                                     :strike-through t :height 0.4))
-                        (propertize "\n" 'face '(:height 0.4)))
-              (concat (propertize (make-string (max 1 (window-body-width window)) ?─)
-                                  'face 'lean4-sticky-separator-face)
-                      "\n")))))
+    band))
 
-(defun lean4-sticky--band-decl (window)
+(defun lean4-sticky--band-decl (window &optional start)
   "Return the declaration whose statement to pin atop WINDOW, or nil.
-That is the declaration containing the window's first line, if its
-first line is above it."
-  (let* ((start (window-start window))
+That is the declaration containing the window's first line, or START,
+if its first line is above it."
+  (let* ((start (or start (window-start window)))
          (decl (plist-get (lean4-sticky-context start) :declaration)))
     (when (and decl
-               (< (save-excursion (goto-char (lean4-sticky-cmd-start decl))
-                                  (line-beginning-position))
-                  start)
+               (< (lean4-sticky--decl-bol decl) start)
                (< start (lean4-sticky-cmd-end decl)))
       decl)))
 
+(defun lean4-sticky-band-string (window)
+  "Return the band to pin atop WINDOW, or nil."
+  (when-let* ((decl (and lean4-sticky-statement (lean4-sticky--band-decl window))))
+    (lean4-sticky-band decl window)))
+
+;;;;; The child frame
+
+(defvar lean4-sticky-band-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [down-mouse-1] #'ignore)
+    (define-key map [mouse-1] #'lean4-sticky-band-click)
+    (dolist (key '(wheel-up wheel-down wheel-left wheel-right
+                   mouse-4 mouse-5 mouse-6 mouse-7))
+      (dolist (mod '("" "C-" "M-" "S-"))
+        (define-key map (vector (intern (concat mod (symbol-name key))))
+                    #'lean4-sticky-band-scroll)))
+    map)
+  "Keymap of the band: clicks go to the statement, the wheel scrolls.")
+
+(defun lean4-sticky--event-window (event)
+  "Return the window under the band EVENT happened in, or nil."
+  (let* ((w (posn-window (event-start event)))
+         (window (and (windowp w)
+                      (buffer-local-value 'lean4-sticky--band-window (window-buffer w)))))
+    (and (window-live-p window) window)))
+
+(defun lean4-sticky--refocus (window)
+  "Select WINDOW's frame again if a click selected a band's frame."
+  (unless (eq (selected-frame) (window-frame window))
+    (select-frame-set-input-focus (window-frame window))))
+
+(defun lean4-sticky-band-click (event)
+  "Go to the statement shown in the band clicked in EVENT."
+  (interactive "e")
+  (when-let* ((window (lean4-sticky--event-window event))
+              (target (buffer-local-value 'lean4-sticky--band-target
+                                          (window-buffer (posn-window (event-start event))))))
+    (lean4-sticky--refocus window)
+    (select-window window)
+    (push-mark)
+    (goto-char target)
+    (recenter 0)))
+
+(defun lean4-sticky-band-scroll (event)
+  "Scroll the window under the band as the wheel EVENT would."
+  (interactive "e")
+  (when-let* ((window (lean4-sticky--event-window event)))
+    (let* ((posn (copy-sequence (event-start event)))
+           (start (window-start window)))
+      (setcar posn window)
+      (setcar (nthcdr 1 posn) start)
+      (when (> (length posn) 5) (setcar (nthcdr 5 posn) start))
+      (let* ((event (append (list (car event) posn) (nthcdr 2 event)))
+             (command (with-current-buffer (window-buffer window)
+                        (key-binding (vector (car event))))))
+        (lean4-sticky--refocus window)
+        (when (commandp command)
+          (setq last-input-event event)
+          (with-selected-window window
+            (call-interactively command nil (vector event))
+            (when lean4-sticky-mode
+              (lean4-sticky--keep-point-visible window t)
+              (lean4-sticky--update-window window))))))))
+
+(defun lean4-sticky--band-buffer (window)
+  "Return a new buffer for the band atop WINDOW."
+  (let ((buf (generate-new-buffer " *lean4-sticky*" t)))
+    (with-current-buffer buf
+      (setq-local mode-line-format nil
+                  header-line-format nil
+                  tab-line-format nil
+                  cursor-type nil
+                  cursor-in-non-selected-windows nil
+                  truncate-lines t
+                  display-line-numbers nil
+                  show-trailing-whitespace nil
+                  lean4-sticky--band-window window)
+      (use-local-map lean4-sticky-band-map))
+    buf))
+
+(defun lean4-sticky--make-frame (window buffer)
+  "Return a hidden child frame of WINDOW's frame showing BUFFER."
+  (let* ((parent (window-frame window))
+         (after-make-frame-functions nil)
+         (before-make-frame-hook nil)
+         (frame (make-frame
+                 `((parent-frame . ,parent)
+                   (minibuffer . ,(minibuffer-window parent))
+                   (visibility . nil)
+                   (no-accept-focus . t)
+                   (no-focus-on-map . t)
+                   (undecorated . t)
+                   (no-other-frame . t)
+                   (no-special-glyphs . t)
+                   (skip-taskbar . t)
+                   (unsplittable . t)
+                   (desktop-dont-save . t)
+                   (internal-border-width . 0)
+                   (child-frame-border-width . 0)
+                   (left-fringe . 0)
+                   (right-fringe . 0)
+                   (vertical-scroll-bars . nil)
+                   (horizontal-scroll-bars . nil)
+                   (menu-bar-lines . 0)
+                   (tool-bar-lines . 0)
+                   (tab-bar-lines . 0)
+                   (font . ,(frame-parameter parent 'font))
+                   (cursor-type . nil)
+                   (width . 20)
+                   (height . 1)
+                   (lean4-sticky . t)))))
+    (let ((root (frame-root-window frame)))
+      (set-window-buffer root buffer)
+      (set-window-dedicated-p root t))
+    frame))
+
+(defun lean4-sticky--delete-band (cell)
+  "Delete the band of CELL, an element of `lean4-sticky--bands'."
+  (let ((frame (plist-get (cdr cell) :frame))
+        (buf (plist-get (cdr cell) :band-buffer)))
+    (when (frame-live-p frame) (delete-frame frame))
+    (when (buffer-live-p buf) (kill-buffer buf)))
+  (setq lean4-sticky--bands (delq cell lean4-sticky--bands)))
+
+(defun lean4-sticky--hide (window)
+  "Hide the band atop WINDOW, if any."
+  (when-let* ((frame (plist-get (cdr (assq window lean4-sticky--bands)) :frame)))
+    (when (and (frame-live-p frame) (frame-visible-p frame))
+      (make-frame-invisible frame))))
+
+(defun lean4-sticky--fill (buf band window)
+  "Put BAND and a rule under it in BUF, shown in WINDOW's band frame.
+Return (TEXT-END TEXT-HEIGHT LAST-LINE-HEIGHT): where the text ends,
+and its height and that of its last line, in pixels."
+  (let ((rule (propertize " \n" 'face `(:background ,(or (face-foreground 'lean4-sticky-separator-face
+                                                                          (window-frame window) t)
+                                                         "grey50")
+                                       :extend t))))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert band)
+        (let ((end (point)))
+          ;; The frame is cut just below the rule's first pixel row.
+          (insert "\n" rule)
+          (goto-char (point-min))
+          (let* ((w (get-buffer-window buf t))
+                 (height (cdr (window-text-pixel-size w (point-min) end 100000 100000)))
+                 (above (cdr (window-text-pixel-size
+                              w (point-min) (save-excursion (goto-char end) (line-beginning-position))
+                              100000 100000 nil t))))
+            (list end height (- height above))))))))
+
+(defun lean4-sticky--show (window decl)
+  "Show the statement of DECL in the band atop WINDOW."
+  (let* ((cell (or (assq window lean4-sticky--bands)
+                   (car (push (list window) lean4-sticky--bands))))
+         (state (cdr cell))
+         (frame (plist-get state :frame))
+         (buf (plist-get state :band-buffer))
+         (parent (window-frame window))
+         (fringes (window-fringes window))
+         ;; Cover the fringes too, so no wrap arrows peek out beside it.
+         (edges (window-inside-pixel-edges window))
+         (left (- (nth 0 edges) (nth 0 fringes)))
+         (width (- (nth 2 edges) (nth 0 edges))) ; the frame's fringes come on top
+         (bg (face-background 'lean4-sticky-face parent 'default))
+         (key (list decl bg width fringes
+                    (with-selected-window window
+                      (and display-line-numbers (line-number-display-width t)))
+                    face-remapping-alist line-spacing (face-foreground 'lean4-sticky-separator-face parent t))))
+    (unless (buffer-live-p buf)
+      (setq buf (lean4-sticky--band-buffer window)
+            state nil))
+    (unless (and (frame-live-p frame) (eq (frame-parent frame) parent))
+      (when (frame-live-p frame) (delete-frame frame))
+      (setq frame (lean4-sticky--make-frame window buf)
+            state nil))
+    (unless (equal key (plist-get state :key))
+      (let ((remap face-remapping-alist)
+            (spacing line-spacing)
+            (target (lean4-sticky-cmd-start decl)))
+        (with-current-buffer buf
+          (setq-local face-remapping-alist remap
+                      line-spacing spacing
+                      lean4-sticky--band-target target)))
+      (unless (equal bg (frame-parameter frame 'background-color))
+        (set-frame-parameter frame 'background-color bg)
+        (set-face-background 'fringe bg frame))
+      (modify-frame-parameters frame `((left-fringe . ,(nth 0 fringes))
+                                       (right-fringe . ,(nth 1 fringes))))
+      (let ((frame-resize-pixelwise t)
+            (window-min-width 1))
+        (set-frame-width frame width nil t))
+      (cl-destructuring-bind (end height last)
+          (lean4-sticky--fill buf (lean4-sticky-band decl window) window)
+        (setq state (list :key key :text-end end :text-height height
+                          :last-height last :pad 0))))
+    ;; Snap the band's bottom to a row boundary in the window, so no
+    ;; row peeks out half hidden: rows of symbols are often taller.
+    (let* ((height (cdr (lean4-sticky--cover window (window-start window)
+                                             (1+ (plist-get state :text-height)))))
+           (pad (max 0 (- height 1 (plist-get state :text-height)))))
+      (unless (eql pad (plist-get state :pad))
+        (with-current-buffer buf
+          (with-silent-modifications
+            (let ((end (plist-get state :text-end)))
+              (if (> pad 0)
+                  ;; Below the last line (`line-height' would add it above).
+                  (put-text-property end (1+ end) 'line-spacing pad)
+                (remove-text-properties end (1+ end) '(line-spacing nil)))))))
+      (let ((geometry (list left (nth 1 edges) width height)))
+        (unless (equal geometry (plist-get state :geometry))
+          (let ((frame-resize-pixelwise t)
+                ;; Else a frame is at least 4 lines tall.
+                (window-min-height 1)
+                (window-min-width 1))
+            (set-frame-size frame width height t)
+            (set-frame-position frame left (nth 1 edges))))
+        (setcdr cell (append (list :buffer (current-buffer) :frame frame :band-buffer buf
+                                   :decl decl :pad pad :geometry geometry)
+                             state))))
+    (unless (frame-visible-p frame)
+      (make-frame-visible frame))))
+
 (defun lean4-sticky--update-window (window)
-  "Pin, move or remove the statement atop WINDOW."
-  (let* ((cell (assq window lean4-sticky--overlays))
-         (ov (cdr cell))
-         (decl (and lean4-sticky-statement (window-live-p window)
-                    (eq (window-buffer window) (current-buffer))
-                    (lean4-sticky--band-decl window))))
-    (if (not decl)
-        (when ov
-          (delete-overlay ov)
-          (setq lean4-sticky--overlays (delq cell lean4-sticky--overlays)))
-      (let ((start (window-start window)))
-        (unless ov
-          (setq ov (make-overlay start start nil t nil))
-          (overlay-put ov 'window window)
-          (overlay-put ov 'lean4-sticky t)
-          (overlay-put ov 'priority 1000)
-          (push (cons window ov) lean4-sticky--overlays))
-        (unless (and (= (overlay-start ov) start)
-                     (eq (overlay-get ov 'lean4-sticky-decl) decl))
-          (move-overlay ov start start)
-          (overlay-put ov 'lean4-sticky-decl decl)
-          (overlay-put ov 'before-string (lean4-sticky-band decl window)))))))
+  "Show, update or hide the band atop WINDOW."
+  (let ((decl (and lean4-sticky-statement
+                   (window-live-p window)
+                   (eq (window-buffer window) (current-buffer))
+                   (display-graphic-p (window-frame window))
+                   (>= (window-body-height window) 6)
+                   (lean4-sticky--band-decl window))))
+    (if decl
+        (lean4-sticky--show window decl)
+      (lean4-sticky--hide window))))
 
 (defun lean4-sticky--update-windows ()
-  "Update the pinned statements of all windows showing this buffer."
-  (dolist (cell lean4-sticky--overlays)
-    (unless (and (window-live-p (car cell))
-                 (eq (window-buffer (car cell)) (current-buffer)))
-      (delete-overlay (cdr cell))
-      (setq lean4-sticky--overlays (delq cell lean4-sticky--overlays))))
+  "Update the bands of all windows showing this buffer."
   (dolist (w (get-buffer-window-list (current-buffer) nil t))
     (lean4-sticky--update-window w)))
 
-(defun lean4-sticky--scroll (window _start)
-  "Update the statement pinned atop WINDOW, which scrolled."
+(defun lean4-sticky--cleanup (&rest _)
+  "Delete the bands of dead windows, and of windows now on another buffer."
+  (dolist (cell lean4-sticky--bands)
+    (let ((buf (plist-get (cdr cell) :buffer)))
+      (unless (and (window-live-p (car cell))
+                   (buffer-live-p buf)
+                   (eq (window-buffer (car cell)) buf)
+                   (buffer-local-value 'lean4-sticky-mode buf))
+        (lean4-sticky--delete-band cell)))))
+
+(defun lean4-sticky--run-pending ()
+  "Update the bands of the windows redisplay scrolled or resized."
+  (setq lean4-sticky--pending-timer nil)
+  (let ((windows lean4-sticky--pending))
+    (setq lean4-sticky--pending nil)
+    (dolist (w windows)
+      (when (window-live-p w)
+        (with-current-buffer (window-buffer w)
+          (when lean4-sticky-mode
+            (lean4-sticky--update-window w)))))))
+
+(defun lean4-sticky--schedule (window &rest _)
+  "Update WINDOW's band once redisplay is done.
+Frames are not resized or moved from inside redisplay."
+  (when (and (window-live-p window)
+             (display-graphic-p (window-frame window)))
+    (cl-pushnew window lean4-sticky--pending)
+    (unless lean4-sticky--pending-timer
+      (setq lean4-sticky--pending-timer
+            (run-with-timer 0 nil #'lean4-sticky--run-pending)))))
+
+;;;;; Keeping point out from under the band
+
+(defun lean4-sticky--cover (window start height)
+  "Return the first row of WINDOW at least HEIGHT pixels below START.
+That is, were the window to start at START.  The value is (POS . Y):
+the row's start, and its distance from START in pixels."
   (with-current-buffer (window-buffer window)
-    (when lean4-sticky-mode
-      (lean4-sticky--update-window window))))
+    (save-excursion
+      (goto-char start)
+      (let ((y 0))
+        (while (and (< y height) (< (point) (point-max)))
+          (vertical-motion 1 window)
+          (setq y (cdr (window-text-pixel-size window start (point) nil nil nil t))))
+        (cons (point) y)))))
+
+(defun lean4-sticky--band-height (window decl)
+  "Return the height in pixels of the band for DECL atop WINDOW.
+Estimated from its number of lines if it isn't shown."
+  (let ((state (cdr (assq window lean4-sticky--bands))))
+    (if (eq (plist-get state :decl) decl)
+        (1+ (plist-get state :text-height))
+      (+ (* (lean4-sticky--band-rows decl window)
+            (with-selected-window window (default-line-height)))
+         (if (display-graphic-p (window-frame window)) 1 0)))))
+
+(defun lean4-sticky--uncovered (window start)
+  "Return where WINDOW's first row below the band is, if it started at START."
+  (let ((decl (lean4-sticky--band-decl window start)))
+    (if (not decl)
+        start
+      (car (lean4-sticky--cover window start (lean4-sticky--band-height window decl))))))
+
+(defun lean4-sticky--scroll-command-p (command)
+  "Whether COMMAND scrolls (the wheel, \\[scroll-up-command], ...)."
+  (and (symbolp command)
+       (or (get command 'scroll-command)
+           (string-match-p "scroll" (symbol-name command)))))
+
+(defun lean4-sticky--keep-point-visible (window &optional scrolled)
+  "Keep point in WINDOW from hiding under its band.
+After a scroll (SCROLLED, or a scroll command moved the window start),
+point moves down below the band; otherwise the window scrolls back just
+enough, as `scroll-conservatively' would have it scroll."
+  (let* ((start (window-start window))
+         (pt (window-point window))
+         (scrolled (or scrolled
+                       (and (lean4-sticky--scroll-command-p this-command)
+                            (not (eql start lean4-sticky--last-start)))))
+         (limit (lean4-sticky--uncovered window start)))
+    (cond
+     ((>= pt limit))                   ; visible, or below the window
+     (scrolled
+      (when (>= pt start)
+        (let* ((col (save-excursion (goto-char pt) (current-column)))
+               (to (save-excursion (goto-char limit) (move-to-column col) (point))))
+          (set-window-point window to)
+          (when (eq window (selected-window)) (goto-char to)))))
+     ((or (>= pt start)
+          ;; Point moved above the window: scroll only if Emacs would
+          ;; have scrolled rather than recentred.
+          (<= (count-lines pt start) scroll-conservatively))
+      (let ((s (save-excursion (goto-char pt) (vertical-motion 0 window) (point))))
+        (catch 'found
+          (dotimes (_ (+ 4 (* 3 lean4-sticky-max-lines)))
+            (when (<= (lean4-sticky--uncovered window s) pt)
+              (set-window-start window s)
+              (throw 'found t))
+            (when (<= s (point-min)) (throw 'found nil))
+            (setq s (save-excursion (goto-char s) (vertical-motion -1 window) (point))))))))))
+
+(defun lean4-sticky--pre-command ()
+  "Remember the window start before a command."
+  (setq lean4-sticky--last-start (window-start)))
 
 (defun lean4-sticky--post-command ()
-  "Update the pinned statements after a command (e.g. after an edit)."
+  "Update the bands after a command; keep point out from under them."
   (when lean4-sticky-mode
+    (let ((w (selected-window)))
+      (when (and lean4-sticky-statement
+                 (eq (window-buffer w) (current-buffer))
+                 (display-graphic-p (window-frame w)))
+        (lean4-sticky--keep-point-visible w)))
     (lean4-sticky--update-windows)))
 
 ;;;; The mode
@@ -565,15 +916,21 @@ first line is above it."
 (defconst lean4-sticky--header-element '(:eval (lean4-sticky-header-line))
   "Our part of `header-line-format'.")
 
+(defun lean4-sticky--delete-buffer-bands ()
+  "Delete the bands of the windows showing this buffer."
+  (let ((buf (current-buffer)))
+    (dolist (cell lean4-sticky--bands)
+      (when (eq (plist-get (cdr cell) :buffer) buf)
+        (lean4-sticky--delete-band cell)))))
+
 ;;;###autoload
 (define-minor-mode lean4-sticky-mode
   "Show where you are in a Lean file.
 The header line shows breadcrumbs for point, and the statement of the
 declaration a window is scrolled into is pinned atop the window."
   :lighter nil
-  (dolist (cell lean4-sticky--overlays) (delete-overlay (cdr cell)))
-  (setq lean4-sticky--overlays nil
-        lean4-sticky--index nil)
+  (lean4-sticky--delete-buffer-bands)
+  (setq lean4-sticky--index nil)
   (when (timerp lean4-sticky--rebuild-timer)
     (cancel-timer lean4-sticky--rebuild-timer)
     (setq lean4-sticky--rebuild-timer nil))
@@ -582,16 +939,23 @@ declaration a window is scrolled into is pinned atop the window."
                 (if (listp header-line-format) (copy-sequence header-line-format)
                   (list header-line-format))))
   (when (equal header-line-format '(nil)) (setq header-line-format nil))
-  (remove-hook 'window-scroll-functions #'lean4-sticky--scroll t)
+  (remove-hook 'window-scroll-functions #'lean4-sticky--schedule t)
+  (remove-hook 'window-size-change-functions #'lean4-sticky--schedule t)
+  (remove-hook 'pre-command-hook #'lean4-sticky--pre-command t)
   (remove-hook 'post-command-hook #'lean4-sticky--post-command t)
+  (remove-hook 'kill-buffer-hook #'lean4-sticky--delete-buffer-bands t)
   (when lean4-sticky-mode
     (when lean4-sticky-header
       (setq header-line-format
             (cons lean4-sticky--header-element
                   (if (listp header-line-format) header-line-format
                     (list header-line-format)))))
-    (add-hook 'window-scroll-functions #'lean4-sticky--scroll nil t)
+    (add-hook 'window-scroll-functions #'lean4-sticky--schedule nil t)
+    (add-hook 'window-size-change-functions #'lean4-sticky--schedule nil t)
+    (add-hook 'pre-command-hook #'lean4-sticky--pre-command nil t)
     (add-hook 'post-command-hook #'lean4-sticky--post-command nil t)
+    (add-hook 'kill-buffer-hook #'lean4-sticky--delete-buffer-bands nil t)
+    (add-hook 'window-buffer-change-functions #'lean4-sticky--cleanup)
     (lean4-sticky--update-windows)))
 
 (provide 'lean4-sticky)

@@ -14,7 +14,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   line shows the namespaces, sections and declaration around point, as
   clickable crumbs, and the `variable` binders in scope; a window
   scrolled into a declaration pins its whole statement at the top, eliding
-  the middle of long ones. From a local scan of the file, checked against
+  the middle of long ones, in a child frame floating over the text as
+  VS Code's sticky scroll does, so scrolling is unaffected. From a local scan of the file, checked against
   all of Mathlib (2 ms per file on average).
 - Semantic highlighting (`lean4-semantic.el`): local names, keywords and
   tactics, fields and recursive calls are coloured as the server

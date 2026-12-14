@@ -106,14 +106,17 @@ binders in scope dimmed on the right. Click a crumb to go there.
 
 When a window is scrolled into the middle of a proof, the whole statement
 being proved is pinned in a shaded band at the top, in the buffer's
-colours. Statements longer than `lean4-sticky-max-lines` keep their first
-lines and their conclusion. Click the band to go to the statement.
-VS Code's sticky scroll pins only each scope's first line, which in
-Mathlib style rarely holds the conclusion.
+colours and with its line numbers. Statements longer than
+`lean4-sticky-max-lines` (or a third of the window) keep their first
+lines and their conclusion. Click the band to go to the statement; the
+wheel over it scrolls the window. Like VS Code's, the band floats over
+the text (in a child frame), so scrolling is unaffected, and point is
+kept out from under it. VS Code's sticky scroll pins only each scope's
+first line, which in Mathlib style rarely holds the conclusion. The band
+needs a graphical display; in a terminal there are the breadcrumbs.
 
 Both come from a local scan of the file, so they need no server and keep
-up while you type: about 2 ms per Mathlib file on average, and less than
-0.1 ms per scroll.
+up while you type: about 2 ms per Mathlib file on average.
 
 ### The built-in goal buffer
 
