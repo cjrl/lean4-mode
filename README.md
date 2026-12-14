@@ -198,6 +198,7 @@ make unit         # unit tests (no Lean needed)
 make integration  # tests against a real `lake serve`
 make infoview     # the infoview in headless Chrome
 make test         # all three
+make test-eglot-latest   # compile and all three against the newest Eglot on ELPA
 make bench FILE=/path/to/File.lean   # measure overhead on a real file
 ```
 

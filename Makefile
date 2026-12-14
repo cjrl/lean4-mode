@@ -1,18 +1,28 @@
 EMACS ?= emacs
 BATCH  = $(EMACS) -Q --batch -l test/test-init.el
 
+## Where test dependencies live.  test-eglot-latest uses its own directory
+## so the newest Eglot never leaks into the regular runs.
+DEPS_DIR ?= .deps
+export LEAN4_TEST_DEPS_DIR = $(abspath $(DEPS_DIR))/elpa
+
 SRCS   = $(filter-out lean4-mode-autoloads.el,$(wildcard lean4-*.el))
 UNIT   = test/lean4-mode-test.el
 INTEG  = test/lean4-integration-test.el
 
-.PHONY: all deps compile test unit integration infoview bench lint checkdoc clean distclean
+.PHONY: all deps compile test test-eglot-latest unit integration infoview bench lint checkdoc clean distclean
 
 all: compile test lint
 
-deps: .deps/.stamp
-.deps/.stamp: test/install-deps.el
+deps: $(DEPS_DIR)/.stamp
+$(DEPS_DIR)/.stamp: test/install-deps.el
 	$(BATCH) -l test/install-deps.el
-	@mkdir -p .deps && touch $@
+	@mkdir -p $(DEPS_DIR) && touch $@
+
+## With LEAN4_TEST_LATEST_EGLOT set, check ELPA for a newer Eglot every run.
+ifdef LEAN4_TEST_LATEST_EGLOT
+.PHONY: $(DEPS_DIR)/.stamp
+endif
 
 ## Byte-compile with warnings treated as errors.
 compile: deps
@@ -36,6 +46,10 @@ infoview: deps clean
 
 test: unit integration infoview
 
+## Everything again, against the newest Eglot on GNU ELPA (in .deps-latest/).
+test-eglot-latest:
+	$(MAKE) DEPS_DIR=.deps-latest LEAN4_TEST_LATEST_EGLOT=1 compile unit integration infoview
+
 ## Measure overhead on a real file: make bench FILE=~/mathlib4/Mathlib/Order/Filter/Basic.lean
 bench: deps clean
 	$(BATCH) -l test/bench.el
@@ -52,4 +66,4 @@ clean:
 	rm -f *.elc test/*.elc
 
 distclean: clean
-	rm -rf .deps
+	rm -rf .deps .deps-latest
