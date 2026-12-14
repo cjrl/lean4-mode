@@ -197,8 +197,10 @@ WHAT describes the condition in failure messages."
     (lean4-ivtest-key "K")
     (lean4-ivtest-wait-for "leanKeys.depth() === 1" "the first hover")
     (should (string-match-p "q : Prop" (lean4-ivtest-eval "document.querySelector('.tooltip').innerText.replace(/\\u00a0/g, ' ')")))
+    ;; The cursor moves into the hover once the server's answer has filled
+    ;; it, which can be a poll (50 ms) after the tooltip itself appears.
+    (lean4-ivtest-wait-for "leanKeys.current() === 'Prop'" "the cursor inside the hover")
     ;; Inside the hover, K again opens a hover of `Prop'.
-    (should (equal (lean4-ivtest-eval "leanKeys.current()") "Prop"))
     (lean4-ivtest-key "K")
     (lean4-ivtest-wait-for "leanKeys.depth() === 2" "the nested hover")
     (should (string-match-p "Prop : Type"
