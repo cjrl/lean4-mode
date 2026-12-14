@@ -98,6 +98,23 @@ skip the rest of a proof or file. Only the visible part of the buffer is
 requested, after a short pause, so this costs a few milliseconds per
 screen.
 
+### Where am I
+
+The header line shows breadcrumbs for point, such as
+`LatinSquare › Nonvacuous › instance n_nonempty`, with the `variable`
+binders in scope dimmed on the right. Click a crumb to go there.
+
+When a window is scrolled into the middle of a proof, the whole statement
+being proved is pinned in a shaded band at the top, in the buffer's
+colours. Statements longer than `lean4-sticky-max-lines` keep their first
+lines and their conclusion. Click the band to go to the statement.
+VS Code's sticky scroll pins only each scope's first line, which in
+Mathlib style rarely holds the conclusion.
+
+Both come from a local scan of the file, so they need no server and keep
+up while you type: about 2 ms per Mathlib file on average, and less than
+0.1 ms per scroll.
+
 ### The built-in goal buffer
 
 The Emacs-native alternative to the infoview. `C-c C-i` shows goals and messages in an ordinary Emacs buffer, which works
@@ -181,6 +198,8 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 | `lean4-server-has-widgets`       | `t`                | `nil` for plain-text traces in Flymake      |
 | `lean4-standalone-server-command`| `("lean" "--server")` | server outside projects; `nil` for none  |
 | `lean4-semantic-highlighting`    | `t`                | colours from the server's token classes     |
+| `lean4-sticky`                   | `t`                | breadcrumbs and the pinned statement        |
+| `lean4-sticky-max-lines`         | `8`                | longest statement to pin in full            |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-input-method`             | `abbrev`           | `quail` for the old input method            |
 | `lean4-abbrev-user-abbreviations`| `nil`              | your own abbreviations                      |

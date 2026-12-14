@@ -54,6 +54,7 @@
 (require 'lean4-abbrev)
 (require 'lean4-imports)
 (require 'lean4-semantic)
+(require 'lean4-sticky)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -434,6 +435,7 @@ Invokes `lean4-mode-hook'."
   ;; Let the `next-error' and `previous-error' commands navigate
   ;; diagnostics.
   (setq-local next-error-function 'flymake-goto-next-error)
+  (when lean4-sticky (lean4-sticky-mode 1))
 
   (if (fboundp 'electric-indent-local-mode)
       (electric-indent-local-mode -1))

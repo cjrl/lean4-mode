@@ -1804,5 +1804,193 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
     (should (seq-some (lambda (ov) (overlay-get ov 'lean4-semantic))
                       (overlays-in (point-min) (point-max))))))
 
+;;;; Breadcrumbs and the sticky statement
+
+(defconst lean4-sticky-test-source "\
+import Mathlib
+
+/-! # Module doc
+theorem not_a_decl : True := trivial
+-/
+
+@[expose] public section
+
+variable {α : Type*} [Group α]
+
+namespace Foo.Bar
+
+/-- A docstring. -/
+@[simp]
+theorem long_one {a b : α}
+    (h : a = b)
+[Finite α] :
+    b = a := by
+  subst h
+  rfl
+
+variable (n : ℕ) in
+lemma uses_n : n = n := rfl
+
+section Inner
+
+variable {β : Type*}
+
+instance (priority := low) : Inhabited (List β) := ⟨[]⟩
+
+def byCases : ℕ → ℕ
+  | 0 => 1
+  | n + 1 => n
+
+structure Pt where
+  x : ℕ
+
+end Inner
+
+example (x : ℕ) (hx : x = x) : x = x := by
+  rfl
+
+end Foo.Bar
+
+end
+"
+  "A Lean file exercising the declaration scanner.")
+
+(defmacro lean4-sticky-test--with-source (&rest body)
+  "Run BODY in a `lean4-mode' buffer holding `lean4-sticky-test-source'."
+  (declare (indent 0) (debug (body)))
+  `(with-temp-buffer
+     (insert lean4-sticky-test-source)
+     (delay-mode-hooks (lean4-mode))
+     (goto-char (point-min))
+     ,@body))
+
+(defun lean4-sticky-test--at (string)
+  "Return the position just after the first STRING."
+  (save-excursion (goto-char (point-min)) (search-forward string)))
+
+(ert-deftest lean4-sticky-index-declarations ()
+  (lean4-sticky-test--with-source
+    (let* ((decls (seq-filter (lambda (c) (eq (lean4-sticky-cmd-kind c) 'declaration))
+                              (lean4-sticky--build-index)))
+           (summary (mapcar (lambda (c)
+                              (list (lean4-sticky-cmd-keyword c) (lean4-sticky-cmd-name c)
+                                    (buffer-substring-no-properties
+                                     (lean4-sticky-cmd-start c) (lean4-sticky-cmd-stmt-end c))))
+                            decls)))
+      ;; Nothing inside the module docstring; docstrings and attributes
+      ;; are not part of the statement; an unindented `[Finite α]' line
+      ;; continues the signature; pattern-matching arms and fields are
+      ;; not part of the statement.
+      (should (equal summary
+                     '(("theorem" "long_one"
+                        "theorem long_one {a b : α}\n    (h : a = b)\n[Finite α] :\n    b = a := by")
+                       ("lemma" "uses_n" "lemma uses_n : n = n := rfl")
+                       ("instance" nil
+                        "instance (priority := low) : Inhabited (List β) := ⟨[]⟩")
+                       ("def" "byCases" "def byCases : ℕ → ℕ")
+                       ("structure" "Pt" "structure Pt where")
+                       ("example" nil
+                        "example (x : ℕ) (hx : x = x) : x = x := by")))))))
+
+(ert-deftest lean4-sticky-breadcrumbs ()
+  (lean4-sticky-test--with-source
+    (cl-flet ((crumbs (s) (substring-no-properties
+                           (lean4-sticky-breadcrumbs (lean4-sticky-test--at s)))))
+      ;; The unnamed file-wide section is left out.
+      (should (equal (crumbs "subst h") "Foo.Bar › theorem long_one"))
+      (should (equal (crumbs "| n + 1") "Foo.Bar › Inner › def byCases"))
+      (should (equal (crumbs "  x : ℕ") "Foo.Bar › Inner › structure Pt"))
+      ;; On `end Inner', the section still encloses point.
+      (should (equal (crumbs "end Inner") "Foo.Bar › Inner"))
+      (should (equal (crumbs "x = x := by\n  rf") "Foo.Bar › example"))
+      (should (equal (crumbs "import Mathlib") "")))))
+
+(ert-deftest lean4-sticky-variables-in-scope ()
+  (lean4-sticky-test--with-source
+    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "subst h"))
+                   '("{α : Type*} [Group α]")))
+    ;; `variable ... in' covers the next command only.
+    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "lemma uses_n"))
+                   '("{α : Type*} [Group α]" "(n : ℕ)")))
+    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "| 0"))
+                   '("{α : Type*} [Group α]" "{β : Type*}")))
+    ;; `β' goes out of scope with its section.
+    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "hx : x = x) : x = x := by\n"))
+                   '("{α : Type*} [Group α]")))))
+
+(defun lean4-sticky-test--band ()
+  "Return the pinned statement atop the selected window, or nil."
+  (lean4-sticky--update-windows)
+  (when-let* ((ov (cdr (assq (selected-window) lean4-sticky--overlays))))
+    (overlay-get ov 'before-string)))
+
+(ert-deftest lean4-sticky-band-pins-the-statement ()
+  (lean4-sticky-test--with-source
+    (set-window-buffer (selected-window) (current-buffer))
+    (lean4-sticky-mode 1)
+    (unwind-protect
+        (progn
+          ;; Scrolled to the proof: the whole statement is pinned.
+          (set-window-start (selected-window)
+                            (save-excursion (goto-char (lean4-sticky-test--at "subst h"))
+                                            (line-beginning-position)))
+          (let ((band (lean4-sticky-test--band)))
+            (should band)
+            (should (string-prefix-p "theorem long_one {a b : α}\n    (h : a = b)\n[Finite α] :\n    b = a := by\n"
+                                     band))
+            (should (memq 'lean4-sticky-face
+                          (ensure-list (get-text-property 0 'face band)))))
+          ;; With the statement's first line on screen, nothing is pinned.
+          (set-window-start (selected-window)
+                            (save-excursion (goto-char (lean4-sticky-test--at "/-- A docstring"))
+                                            (line-beginning-position)))
+          (should-not (lean4-sticky-test--band))
+          ;; Outside any declaration, nothing either.
+          (set-window-start (selected-window)
+                            (save-excursion (goto-char (lean4-sticky-test--at "section Inner"))
+                                            (line-beginning-position)))
+          (should-not (lean4-sticky-test--band)))
+      (lean4-sticky-mode -1))
+    (should-not (seq-some (lambda (ov) (overlay-get ov 'lean4-sticky))
+                          (overlays-in (point-min) (point-max))))))
+
+(ert-deftest lean4-sticky-band-keeps-faces-and-elides ()
+  (with-temp-buffer
+    (insert "theorem t\n")
+    (dotimes (i 12) (insert (format "    (h%d : True)\n" i)))
+    (insert "    : True := by\n  trivial\n  trivial\n")
+    (delay-mode-hooks (lean4-mode))
+    (put-text-property 1 8 'face 'font-lock-keyword-face)
+    (set-window-buffer (selected-window) (current-buffer))
+    (let ((lean4-sticky-max-lines 5))
+      (lean4-sticky-mode 1)
+      (unwind-protect
+          (progn
+            (set-window-start (selected-window)
+                              (save-excursion (goto-char (point-max)) (forward-line -1) (point)))
+            (let* ((band (lean4-sticky-test--band))
+                   (lines (split-string (substring-no-properties band) "\n")))
+              ;; First 3 lines, the elision marker, the conclusion.
+              (should (equal (seq-take lines 5)
+                             '("theorem t" "    (h0 : True)" "    (h1 : True)"
+                               "    ⋯ 10 more lines" "    : True := by")))
+              (should (memq 'font-lock-keyword-face
+                            (ensure-list (get-text-property 0 'face band))))))
+        (lean4-sticky-mode -1)))))
+
+(ert-deftest lean4-sticky-header-line ()
+  (lean4-sticky-test--with-source
+    (set-window-buffer (selected-window) (current-buffer))
+    (lean4-sticky-mode 1)
+    (unwind-protect
+        (progn
+          (should (member '(:eval (lean4-sticky-header-line)) header-line-format))
+          (goto-char (lean4-sticky-test--at "| 0"))
+          (set-window-point (selected-window) (point))
+          (let ((h (substring-no-properties (lean4-sticky-header-line))))
+            (should (string-match-p "Foo.Bar › Inner › def byCases" h))))
+      (lean4-sticky-mode -1))
+    (should-not header-line-format)))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here
