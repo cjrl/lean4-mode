@@ -10,6 +10,12 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- Semantic highlighting (`lean4-semantic.el`): local names, keywords and
+  tactics, fields and recursive calls are coloured as the server
+  classifies them, and `sorry`, `admit`, `stop` and `#exit` are flagged.
+  Only the visible text (plus a margin) is requested, asynchronously and
+  once Emacs is idle; replies for an outdated buffer are dropped.
+  `lean4-semantic-highlighting` turns it off.
 - `lean4-server-has-widgets` (default `t`) decides whether the server is
   told the client renders widgets. With it on, the server sends trace
   messages as collapsible trees whose plain text is only `(trace)`, so

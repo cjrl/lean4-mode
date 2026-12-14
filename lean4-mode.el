@@ -53,6 +53,7 @@
 (require 'lean4-markers)
 (require 'lean4-abbrev)
 (require 'lean4-imports)
+(require 'lean4-semantic)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)

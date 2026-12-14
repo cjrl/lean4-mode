@@ -65,6 +65,9 @@
               lean4--idle-function
               lean4-abbrev--post-self-insert
               lean4-abbrev--post-command
+              lean4-semantic-fetch
+              lean4-semantic-decode
+              lean4-semantic-apply
               flymake-start
               json-parse-buffer
               json-parse-string))
@@ -126,6 +129,24 @@
         (lean4--idle-function)
         (accept-process-output nil 0.3)))
     (bench--report "3 s idle at one tactic (idle function called every 0.3 s)")
+
+;; Semantic highlighting: scroll through the file a window at a
+    ;; time, fetching the visible range at each stop, as when reading.
+    (when lean4-semantic-mode
+      (bench--reset)
+      (let ((stops 0) (t0 (float-time)))
+        (goto-char (point-min))
+        (while (< (point) (point-max))
+          (set-window-start (selected-window) (point))
+          (lean4-semantic-fetch)
+          (bench--wait (lambda () (not lean4-semantic--in-flight)) 60)
+          (cl-incf stops)
+          (forward-line 60))
+        (princ (format "\nsemantic tokens: %d windows fetched in %.1f s; %d overlays\n"
+                       stops (- (float-time) t0)
+                       (cl-count-if (lambda (ov) (overlay-get ov 'lean4-semantic))
+                                    (overlays-in (point-min) (point-max))))))
+      (bench--report "semantic highlighting, scrolling through the file"))
 
     ;; An edit in the middle of the file, then wait for re-elaboration.
     (bench--reset)

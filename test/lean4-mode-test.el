@@ -1731,5 +1731,77 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
       (delete-file adopted)
       (delete-directory project t))))
 
+;;;; Semantic highlighting
+
+(ert-deftest lean4-semantic-decode-relative-utf16 ()
+  "Tokens are decoded relative to each other, in UTF-16 columns."
+  (with-temp-buffer
+    (insert "theorem t (𝓝 : Nat) (h : 𝓝 = 𝓝) :\n  exact h\n")
+    (let ((eglot-move-to-linepos-function #'eglot-move-to-utf-16-linepos)
+          (faces (vector 'kw 'var nil)))
+      ;; `h' at line 0, UTF-16 column 22 (the 𝓝 before it counts 2);
+      ;; `exact' at line 1 column 2; `h' 6 further; a type-2 token
+      ;; (no face) is skipped.
+      (let ((tokens (lean4-semantic-decode [0 22 1 1 0  1 2 5 0 0  0 6 1 1 0  0 1 1 2 0]
+                                           faces)))
+        (should (equal (mapcar (lambda (tok)
+                                 (list (buffer-substring-no-properties (nth 0 tok) (nth 1 tok))
+                                       (nth 2 tok)))
+                               tokens)
+                       '(("h" var) ("exact" kw) ("h" var))))))))
+
+(ert-deftest lean4-semantic-apply-replaces-only-its-region ()
+  (with-temp-buffer
+    (insert "aaaa bbbb cccc")
+    (lean4-semantic-apply 1 15 '((1 5 x) (11 15 z)))
+    (lean4-semantic-apply 1 10 '((6 10 y)))
+    (should (equal (sort (mapcar (lambda (ov) (overlay-get ov 'face))
+                                 (seq-filter (lambda (ov) (overlay-get ov 'lean4-semantic))
+                                             (overlays-in 1 15)))
+                         #'string<)
+                   '(y z)))))
+
+(defmacro lean4-semantic-test--with-fake-server (&rest body)
+  "Run BODY in a Lean-mode buffer whose server requests are captured.
+`requests' holds the (METHOD SUCCESS-FN) of each request made."
+  (declare (indent 0) (debug (body)))
+  `(with-temp-buffer
+     (insert "example : True := trivial\n")
+     (let ((requests nil)
+           (eglot--versioned-identifier 1))
+       (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'fake))
+                 ((symbol-function 'eglot--capabilities)
+                  (lambda (_) '(:semanticTokensProvider (:legend (:tokenTypes ["keyword"]) :range t))))
+                 ((symbol-function 'eglot--signal-textDocument/didChange) #'ignore)
+                 ((symbol-function 'eglot--TextDocumentIdentifier) (lambda () '(:uri "file:///x")))
+                 ((symbol-function 'jsonrpc-async-request)
+                  (lambda (_server method _params &rest args)
+                    (push (list method (plist-get args :success-fn)) requests))))
+         (lean4-semantic-mode 1)
+         (unwind-protect (progn ,@body)
+           (lean4-semantic-mode -1))))))
+
+(ert-deftest lean4-semantic-one-request-in-flight ()
+  (lean4-semantic-test--with-fake-server
+    (lean4-semantic-fetch)
+    (lean4-semantic-fetch)
+    (should (= (length requests) 1))
+    (should (eq (car (car requests)) :textDocument/semanticTokens/range))
+    (should lean4-semantic--again)))
+
+(ert-deftest lean4-semantic-drops-stale-replies ()
+  (lean4-semantic-test--with-fake-server
+    (lean4-semantic-fetch)
+    (setq eglot--versioned-identifier 2)          ; edited meanwhile
+    (funcall (nth 1 (car requests)) '(:data [0 0 7 0 0]))
+    (should-not (seq-some (lambda (ov) (overlay-get ov 'lean4-semantic))
+                          (overlays-in (point-min) (point-max))))
+    (should-not lean4-semantic--in-flight)
+    ;; A fresh reply is applied.
+    (lean4-semantic-fetch)
+    (funcall (nth 1 (car requests)) '(:data [0 0 7 0 0]))
+    (should (seq-some (lambda (ov) (overlay-get ov 'lean4-semantic))
+                      (overlays-in (point-min) (point-max))))))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here

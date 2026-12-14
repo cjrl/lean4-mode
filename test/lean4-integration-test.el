@@ -268,6 +268,66 @@ differ between versions (`eglot-error', `refactor-error', ...)."
       (kill-buffer buf)
       (delete-directory dir t))))
 
+(defun lean4-itest--semantic-face-at (string &optional offset)
+  "Return the semantic face on the first STRING (plus OFFSET chars)."
+  (save-excursion
+    (lean4-itest--goto string)
+    (forward-char (or offset 0))
+    (seq-some (lambda (ov) (and (overlay-get ov 'lean4-semantic) (overlay-get ov 'face)))
+              (overlays-at (point)))))
+
+(defun lean4-itest--semantic-fetch ()
+  "Fetch semantic tokens for the whole buffer and wait for them."
+  (let ((lean4-semantic-margin 10000))
+    (lean4-semantic-fetch))
+  (lean4-itest--wait-until (lambda () (not lean4-semantic--in-flight)) "semantic tokens")
+  (should (seq-some (lambda (ov) (overlay-get ov 'lean4-semantic))
+                    (overlays-in (point-min) (point-max)))))
+
+(ert-deftest lean4-itest-semantic-highlighting ()
+  (lean4-itest-with-demo
+    (should lean4-semantic-mode)
+    (lean4-itest--semantic-fetch)
+    ;; Hypotheses are local names; tactics are keywords.
+    (should (eq (lean4-itest--semantic-face-at "exact hq" 6) 'lean4-semantic-variable-face))
+    (should (eq (lean4-itest--semantic-face-at "rw [h]" 4) 'lean4-semantic-variable-face))
+    (should (eq (lean4-itest--semantic-face-at "constructor") 'lean4-semantic-keyword-face))
+    ;; Global constants are not classified.
+    (should-not (lean4-itest--semantic-face-at "Nat.succ" 4))))
+
+(ert-deftest lean4-itest-semantic-sorry-like-and-wide-characters ()
+  "`stop' is flagged, and columns after non-BMP characters are right."
+  (skip-unless (executable-find "lake"))
+  (let* ((file (expand-file-name "Semantic.lean" (lean4-itest--project)))
+         buf)
+    (with-temp-file file
+      (insert "example (𝓧 : Nat) (h𝓧 : 𝓧 = 1) : 𝓧 = 1 := by exact h𝓧\n"
+              "example : 1 = 1 := by\n  stop\n  rfl\n"))
+    (setq buf (find-file-noselect file))
+    (unwind-protect
+        (with-current-buffer buf
+          (set-window-buffer (selected-window) buf)
+          (run-hooks 'post-command-hook)
+          (lean4-itest--wait-until #'eglot-current-server "server connection")
+          (lean4-itest--wait-until (lambda () lean4-semantic-mode) "semantic mode")
+          (lean4-itest--semantic-fetch)
+          (should (eq (lean4-itest--semantic-face-at "stop") 'lean4-semantic-sorry-face))
+          ;; The overlay on the last h𝓧 covers exactly that name.
+          (goto-char (point-min))
+          (search-forward "exact ")
+          (let ((ov (seq-find (lambda (ov) (overlay-get ov 'lean4-semantic))
+                              (overlays-at (point)))))
+            (should ov)
+            (should (equal (buffer-substring-no-properties (overlay-start ov) (overlay-end ov))
+                           "h𝓧"))
+            (should (eq (overlay-get ov 'face) 'lean4-semantic-variable-face))))
+      (let ((server (with-current-buffer buf (eglot-current-server))))
+        (with-current-buffer buf (set-buffer-modified-p nil))
+        (kill-buffer buf)
+        (when server
+          (let ((inhibit-message t))
+            (ignore-errors (eglot-shutdown server))))))))
+
 (ert-deftest lean4-itest-lake-build-errors-are-navigable ()
   (skip-unless (executable-find "lake"))
   (let* ((default-directory (lean4-itest--project))

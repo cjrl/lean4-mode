@@ -88,6 +88,16 @@ any completion UI. It also works in minibuffer prompts and isearch started
 from a Lean buffer (`lean4-abbrev-elsewhere`), and eldoc shows how to type
 the symbol at point (`∀  \forall \all`).
 
+### Semantic highlighting
+
+Once the server has elaborated a region, names are coloured by what they
+are: hypotheses and other local names differ from library constants, and
+all tactics, including Mathlib's and your own syntax, are keywords.
+`sorry`, `admit`, `stop` and `#exit` are flagged; the last two silently
+skip the rest of a proof or file. Only the visible part of the buffer is
+requested, after a short pause, so this costs a few milliseconds per
+screen.
+
 ### The built-in goal buffer
 
 The Emacs-native alternative to the infoview. `C-c C-i` shows goals and messages in an ordinary Emacs buffer, which works
@@ -170,6 +180,7 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 | `lean4-infoview-display`         | `auto`             | `xwidget`, `browser` or `none`              |
 | `lean4-server-has-widgets`       | `t`                | `nil` for plain-text traces in Flymake      |
 | `lean4-standalone-server-command`| `("lean" "--server")` | server outside projects; `nil` for none  |
+| `lean4-semantic-highlighting`    | `t`                | colours from the server's token classes     |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-input-method`             | `abbrev`           | `quail` for the old input method            |
 | `lean4-abbrev-user-abbreviations`| `nil`              | your own abbreviations                      |
