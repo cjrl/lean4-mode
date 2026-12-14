@@ -31,6 +31,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   `lean --server` with elan's default toolchain, one per directory, as
   in VS Code. `lean4-standalone-server-command` sets the command; `nil`
   restores the old behaviour of starting none.
+- `make test-eglot-latest` compiles and runs every suite against the
+  newest Eglot on GNU ELPA, kept apart in `.deps-latest/`; CI runs it on
+  Emacs 30.2 as well as the built-in Eglot.
 
 ### Fixed
 - Going to a definition outside any Lean project (the core library in

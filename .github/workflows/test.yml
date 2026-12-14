@@ -11,7 +11,16 @@ jobs:
       fail-fast: false
       matrix:
         emacs: ["29.4", "30.2", "snapshot"]
+        eglot: ["built-in"]
+        include:
+          # 30.2 ships Eglot 1.17; also test the newest release on GNU ELPA.
+          # (29.4 already gets the newest, as its built-in is too old.)
+          - emacs: "30.2"
+            eglot: "latest"
     continue-on-error: ${{ matrix.emacs == 'snapshot' }}
+    name: emacs ${{ matrix.emacs }}, eglot ${{ matrix.eglot }}
+    env:
+      LEAN4_TEST_LATEST_EGLOT: ${{ matrix.eglot == 'latest' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,7 +38,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps
-          key: deps-${{ matrix.emacs }}-${{ hashFiles('test/install-deps.el') }}
+          key: deps-${{ matrix.emacs }}-${{ matrix.eglot }}-${{ hashFiles('test/install-deps.el') }}
 
       - run: make deps
       - run: make compile

@@ -1,4 +1,5 @@
 .cask
 *.elc
 .deps/
+.deps-latest/
 *-autoloads.el
