@@ -101,8 +101,8 @@ screen.
 ### Where am I
 
 The header line shows breadcrumbs for point, such as
-`LatinSquare › Nonvacuous › instance n_nonempty`, with the `variable`
-binders in scope dimmed on the right. Click a crumb to go there.
+`LatinSquare › Nonvacuous › instance n_nonempty`. Click a crumb to go
+there.
 
 When a window is scrolled into the middle of a proof, the whole statement
 being proved is pinned in a shaded band at the top, in the buffer's

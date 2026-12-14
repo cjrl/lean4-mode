@@ -1905,19 +1905,6 @@ end
       (should (equal (crumbs "x = x := by\n  rf") "Foo.Bar › example"))
       (should (equal (crumbs "import Mathlib") "")))))
 
-(ert-deftest lean4-sticky-variables-in-scope ()
-  (lean4-sticky-test--with-source
-    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "subst h"))
-                   '("{α : Type*} [Group α]")))
-    ;; `variable ... in' covers the next command only.
-    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "lemma uses_n"))
-                   '("{α : Type*} [Group α]" "(n : ℕ)")))
-    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "| 0"))
-                   '("{α : Type*} [Group α]" "{β : Type*}")))
-    ;; `β' goes out of scope with its section.
-    (should (equal (lean4-sticky-variables (lean4-sticky-test--at "hx : x = x) : x = x := by\n"))
-                   '("{α : Type*} [Group α]")))))
-
 (defun lean4-sticky-test--band ()
   "Return the pinned statement atop the selected window, or nil."
   (lean4-sticky-band-string (selected-window)))

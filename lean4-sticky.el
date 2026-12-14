@@ -21,8 +21,7 @@
 ;; Two aids for reading long Lean files, in `lean4-sticky-mode':
 ;;
 ;; - The header line shows where point is: the enclosing namespaces and
-;;   sections and the declaration, as clickable breadcrumbs, followed by
-;;   the `variable' binders in scope, dimmed.
+;;   sections and the declaration, as clickable breadcrumbs.
 ;;
 ;; - When a window is scrolled into the middle of a declaration, its
 ;;   whole statement is pinned in a shaded band at the top of the
@@ -93,10 +92,6 @@ lines, and their last line, which holds the conclusion."
 (defface lean4-sticky-name-face
   '((t :inherit font-lock-function-name-face :weight bold))
   "The declaration name in the breadcrumbs.")
-
-(defface lean4-sticky-variables-face
-  '((t :inherit shadow))
-  "The `variable' binders in scope, in the header line.")
 
 ;;;; The index
 
@@ -327,37 +322,6 @@ each (KIND NAME START).  CMD is the declaration containing POS, if any."
       (setq scopes (lean4-sticky-cmd-scopes (aref cmds (1- i)))))
     (list :scopes (reverse scopes) :declaration decl)))
 
-(defun lean4-sticky-variables (pos)
-  "Return the `variable' commands in scope at POS, as strings, in order.
-These are the `variable' commands before POS in sections and namespaces
-that are still open at POS, or at top level."
-  (let* ((cmds (lean4-sticky-index))
-         (i (lean4-sticky--command-at pos))
-         (open (and i (lean4-sticky-cmd-scopes (aref cmds i))))
-         result)
-    (when i
-      (dotimes (j (1+ i))
-        (let ((cmd (aref cmds j)))
-          (when (eq (lean4-sticky-cmd-kind cmd) 'variable)
-            (let* ((text (string-trim
-                          (replace-regexp-in-string
-                           "[ \t\n]+" " "
-                           (buffer-substring-no-properties
-                            (+ (lean4-sticky-cmd-start cmd) (length "variable"))
-                            (lean4-sticky-cmd-end cmd)))))
-                   ;; `variable ... in' applies to the next command only.
-                   (one-shot (string-match-p "\\_<in\\'" text)))
-              (when (if one-shot
-                        (= j (1- i))
-                      ;; Its innermost scope is still open (or top level).
-                      (let ((s (car (lean4-sticky-cmd-scopes cmd))))
-                        (or (null s) (memq s open))))
-                (push (if one-shot (string-trim (substring text 0 -2)) text)
-                      result)))))))
-    (nreverse result)))
-
-;;;; The header line
-
 (defun lean4-sticky--goto-button (string pos help face)
   "Return STRING with FACE, as a button to go to POS; HELP describes it."
   (let ((map (make-sparse-keymap)))
@@ -415,22 +379,7 @@ window's width changes."
 
 (defun lean4-sticky--header-line-1 (pos)
   "Return the header line for POS."
-  (let* ((pos pos)
-         (crumbs (lean4-sticky-breadcrumbs pos))
-         (vars (lean4-sticky-variables pos))
-         (width (window-body-width nil))
-         (room (- width (string-width crumbs) 4)))
-    (concat
-     " " crumbs
-     (when (and vars (> room 12))
-       (let ((text (concat "variable " (string-join vars " "))))
-         (concat
-          (propertize " " 'display `(space :align-to (- right ,(min room (string-width text)) 1)))
-          (propertize (truncate-string-to-width text room nil nil "…")
-                      'face 'lean4-sticky-variables-face
-                      'help-echo (concat "In scope:\n"
-                                         (mapconcat (lambda (v) (concat "variable " v))
-                                                    vars "\n")))))))))
+  (concat " " (lean4-sticky-breadcrumbs pos)))
 
 ;;;; The sticky statement
 
