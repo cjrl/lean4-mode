@@ -55,6 +55,7 @@
 (require 'lean4-imports)
 (require 'lean4-semantic)
 (require 'lean4-sticky)
+(require 'lean4-fold)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -202,6 +203,64 @@ allow tab completion (if configured)."
           ((< cur-column cur-indent)
            (move-to-column cur-indent)))))
 
+(defun lean4-insert-hints ()
+  "Insert the inlay hints on the current line into the text.
+Lean shows implicit arguments it adds automatically as hints, such as
+the ` {α}' in `def id (x : α)'; this writes them out, as double-clicking
+a hint does in VS Code."
+  (interactive)
+  (let ((server (or (eglot-current-server) (user-error "No Lean server"))))
+    (eglot--signal-textDocument/didChange)
+    (let* ((hints (jsonrpc-request
+                   server :textDocument/inlayHint
+                   (list :textDocument (eglot--TextDocumentIdentifier)
+                         :range (list :start (eglot--pos-to-lsp-position (line-beginning-position))
+                                      :end (eglot--pos-to-lsp-position (line-end-position))))))
+           (edits (sort (mapcan (lambda (hint)
+                                  (mapcar (lambda (edit)
+                                            (let ((region (eglot-range-region (plist-get edit :range))))
+                                              (list (car region) (cdr region) (plist-get edit :newText))))
+                                          (plist-get hint :textEdits)))
+                                (append hints nil))
+                        ;; Last first, so earlier positions stay valid.
+                        (lambda (a b) (> (car a) (car b))))))
+      (unless edits
+        (user-error "No hints to insert on this line"))
+      (save-excursion
+        (dolist (edit edits)
+          (goto-char (nth 0 edit))
+          (delete-region (nth 0 edit) (nth 1 edit))
+          (insert (nth 2 edit))))
+      (message "Inserted %d hint%s" (length edits) (if (cdr edits) "s" "")))))
+
+(declare-function eglot-show-call-hierarchy "eglot" (direction))
+
+(defun lean4--declaration-name-position ()
+  "Return where the name of the declaration at point is, or nil.
+Only when point is not already on an identifier other than a keyword."
+  (let ((sym (thing-at-point 'symbol t)))
+    (when (or (null sym) (member sym lean4-sticky-declaration-keywords))
+      (when-let* ((decl (plist-get (lean4-sticky-context (point)) :declaration))
+                  ((lean4-sticky-cmd-name decl)))
+        (save-excursion
+          (goto-char (lean4-sticky-cmd-start decl))
+          (when (search-forward (lean4-sticky-cmd-name decl) (lean4-sticky-cmd-end decl) t)
+            (match-beginning 0)))))))
+
+(defun lean4-show-callers ()
+  "Show the callers of the identifier at point, as a tree.
+Off an identifier, show those of the declaration at point.  Expand an
+entry to see its own callers; RET goes to it.  With a prefix argument,
+choose between callers and callees."
+  (interactive)
+  (unless (fboundp 'eglot-show-call-hierarchy)
+    (user-error "Call hierarchies need Eglot 1.18 or newer"))
+  (save-excursion
+    (goto-char (or (lean4--declaration-name-position) (point)))
+    (if current-prefix-arg
+        (call-interactively #'eglot-show-call-hierarchy)
+      (eglot-show-call-hierarchy 'incoming))))
+
 (defun lean4-describe-input ()
   "Show how to type the symbol at point."
   (interactive)
@@ -235,6 +294,10 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     (define-key map (kbd "C-c C-r") #'lean4-restart-server)
     (define-key map (kbd "C-c C-b") #'lean4-lake-build)
     (define-key map (kbd "C-c C-l") #'flymake-show-buffer-diagnostics)
+    (define-key map (kbd "C-c C-f") #'lean4-fold-toggle)
+    (define-key map (kbd "C-c C-s") #'lean4-fold-toggle-all)
+    (define-key map (kbd "C-c C-w") #'lean4-show-callers)
+    (define-key map (kbd "C-c C-a") #'lean4-insert-hints)
     (define-key map (kbd "RET") #'lean4-newline-and-indent)
     (define-key map (kbd "DEL") #'lean4-delete-backward-indentation)
     map)
@@ -250,7 +313,12 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Build project (lake build)" lean4-lake-build            t]
     ["Fetch Mathlib cache"  lean4-lake-cache-get               t]
     ["Customize lean4-mode" (customize-group 'lean4)           t]
-    ["Show keystroke for symbol" lean4-describe-input      t]))
+    ["Show keystroke for symbol" lean4-describe-input      t]
+    "---"
+    ["Fold/unfold declaration" lean4-fold-toggle               t]
+    ["Statements only (fold all)" lean4-fold-toggle-all       t]
+    ["Who calls this" lean4-show-callers                       t]
+    ["Insert inlay hints on line" lean4-insert-hints           t]))
 
 (defvar lean4-idle-hook nil
   "Functions to run after Emacs has idled.
@@ -436,6 +504,7 @@ Invokes `lean4-mode-hook'."
   ;; diagnostics.
   (setq-local next-error-function 'flymake-goto-next-error)
   (when lean4-sticky (lean4-sticky-mode 1))
+  (add-to-invisibility-spec 'lean4-fold)
 
   (if (fboundp 'electric-indent-local-mode)
       (electric-indent-local-mode -1))

@@ -1995,6 +1995,71 @@ end
                             (ensure-list (get-text-property 0 'face band))))))
         (lean4-sticky-mode -1)))))
 
+(defun lean4-fold-test--visible ()
+  "Return the buffer's text as displayed: folds by their placeholders."
+  (let ((pos (point-min)) (out ""))
+    (while (< pos (point-max))
+      (let ((next (next-single-char-property-change pos 'invisible)))
+        (if (invisible-p pos)
+            (setq out (concat out (substring-no-properties
+                                   (or (seq-some (lambda (ov) (overlay-get ov 'before-string))
+                                                 (overlays-at pos))
+                                       ""))))
+          (setq out (concat out (buffer-substring-no-properties pos next))))
+        (setq pos next)))
+    out))
+
+(ert-deftest lean4-fold-all-shows-statements ()
+  (lean4-sticky-test--with-source
+    (add-to-invisibility-spec 'lean4-fold)
+    (lean4-fold-hide-all)
+    (let ((shown (lean4-fold-test--visible)))
+      ;; The multi-line statement stays whole; its proof is folded.
+      (should (string-match-p (regexp-quote "[Finite α] :\n    b = a := by … 2 lines\n") shown))
+      ;; Bodies on the statement's line are left alone.
+      (should (string-match-p (regexp-quote "lemma uses_n : n = n := rfl\n") shown))
+      ;; So are the fields of a structure.
+      (should (string-match-p (regexp-quote "structure Pt where\n  x : ℕ") shown)))
+    ;; Folding changes no text.
+    (should (equal (buffer-string) lean4-sticky-test-source))
+    (lean4-fold-toggle-all)
+    (should-not (lean4-fold--overlays))))
+
+(ert-deftest lean4-fold-flags-sorry ()
+  (with-temp-buffer
+    (insert "theorem a : True := by\n  -- no sorry here\n  trivial\n\n"
+            "theorem b : True := by\n  have : 1 = 1 := sorry\n  trivial\n")
+    (delay-mode-hooks (lean4-mode))
+    (lean4-fold-hide-all)
+    (let ((holders (mapcar (lambda (ov) (overlay-get ov 'before-string))
+                           (sort (lean4-fold--overlays)
+                                 (lambda (x y) (< (overlay-start x) (overlay-start y)))))))
+      (should (equal (mapcar #'substring-no-properties holders)
+                     '(" … 2 lines" " … 2 lines · sorry")))
+      (should (eq (get-text-property 1 'face (nth 1 holders)) 'lean4-fold-sorry-face)))))
+
+(ert-deftest lean4-fold-toggle-at-point ()
+  (lean4-sticky-test--with-source
+    (goto-char (lean4-sticky-test--at "subst h"))
+    (lean4-fold-toggle)
+    (should (= (length (lean4-fold--overlays)) 1))
+    ;; Point leaves the hidden text, for the end of the statement.
+    (should (looking-back (regexp-quote "b = a := by") (line-beginning-position)))
+    (should (invisible-p (lean4-sticky-test--at "subst h")))
+    (lean4-fold-toggle)
+    (should-not (lean4-fold--overlays))
+    ;; A one-line declaration has nothing to fold.
+    (goto-char (lean4-sticky-test--at "lemma uses_n"))
+    (should-error (lean4-fold-toggle) :type 'user-error)
+    ;; Isearch shows a fold while it is in it.
+    (goto-char (lean4-sticky-test--at "subst h"))
+    (lean4-fold-hide)
+    (let ((ov (car (lean4-fold--overlays))))
+      (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov nil)
+      (should-not (overlay-get ov 'invisible))
+      (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov t)
+      (should (overlay-get ov 'invisible)))))
+
 (ert-deftest lean4-sticky-header-line ()
   (lean4-sticky-test--with-source
     (set-window-buffer (selected-window) (current-buffer))

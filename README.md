@@ -118,6 +118,33 @@ needs a graphical display; in a terminal there are the breadcrumbs.
 Both come from a local scan of the file, so they need no server and keep
 up while you type: about 2 ms per Mathlib file on average.
 
+### Statements only
+
+`C-c C-s` folds every proof and definition body, so a file reads as its
+list of results; `C-c C-s` again unfolds them all. `C-c C-f` folds or
+unfolds the declaration at point. A fold shows how much it hides, and
+says so if that includes a `sorry`:
+
+```
+theorem inter_mem_iff {s t : Set α} : s ∩ t ∈ f ↔ s ∈ f ∧ t ∈ f := … 3 lines
+theorem sub_mem (h : s ∈ f) : s \ t ∈ f := by … 12 lines · sorry
+```
+
+Multi-line statements stay whole, and structures, classes and inductive
+types stay open (`lean4-fold-skip-keywords`). Clicking a fold opens it,
+and so does Isearch finding a match inside. With Evil, `za`, `zc`, `zo`,
+`zM` and `zR` work. Like the sticky statement, this uses the local scan,
+not the server's folding ranges, which would hide whole commands.
+
+### Navigating
+
+- `C-c C-w` shows who calls the declaration at point, as a tree you can
+  expand and follow (with `C-u`, what it calls). This needs Eglot 1.18 or
+  newer.
+- Lean shows implicit arguments it adds automatically as inlay hints, such
+  as ` {α}` in `def id (x : α)`. `C-c C-a` writes the hints on the current
+  line into the text, as double-clicking one does in VS Code.
+
 ### The built-in goal buffer
 
 The Emacs-native alternative to the infoview. `C-c C-i` shows goals and messages in an ordinary Emacs buffer, which works
@@ -187,6 +214,10 @@ project, such as a scratch file, as in VS Code.
 | `C-c C-d` | re-elaborate the file and its imports          |
 | `C-c C-l` | list diagnostics                               |
 | `C-c C-k` | show how to type the symbol at point           |
+| `C-c C-s` | fold all bodies (statements only), or unfold   |
+| `C-c C-f` | fold or unfold the declaration at point        |
+| `C-c C-w` | who calls this (with `C-u`, choose direction)  |
+| `C-c C-a` | insert the inlay hints on the current line     |
 
 `lean4-infoview-toggle` has no default binding.
 

@@ -38,6 +38,11 @@ example : True := by
 
 example (a b : Nat) (h : a = b) : b = a := by
   exact?
+
+def idish (x : α) : α := x
+
+theorem swap_again (p q : Prop) (hp : p) (hq : q) : q ∧ p :=
+  and_swap p q hp hq
 "
   "Contents of the test project's Demo.lean.")
 
@@ -501,6 +506,35 @@ differ between versions (`eglot-error', `refactor-error', ...)."
       (advice-remove 'jsonrpc-request count)
       (advice-remove 'jsonrpc-async-request count)
       (kill-buffer buf))))
+
+(ert-deftest lean4-itest-insert-hints ()
+  (lean4-itest-with-demo
+    (lean4-itest--goto "def idish")
+    ;; Inlay hints come once the declaration is elaborated.
+    (lean4-itest--wait-until
+     (lambda () (condition-case nil (progn (lean4-insert-hints) t) (user-error nil)))
+     "an inlay hint")
+    (should (equal (buffer-substring (line-beginning-position) (line-end-position))
+                   "def idish {α} (x : α) : α := x"))
+    (should-error (lean4-insert-hints) :type 'user-error)
+    (beginning-of-line)
+    (search-forward " {α}" (line-end-position))
+    (replace-match "")
+    (set-buffer-modified-p nil)))
+
+(ert-deftest lean4-itest-show-callers ()
+  (skip-unless (fboundp 'eglot-show-call-hierarchy))
+  (lean4-itest-with-demo
+    (lean4-itest--goto "theorem and_swap")
+    (lean4-itest--wait-until
+     (lambda ()
+       ;; On the keyword: the declaration's name is used.
+       (ignore-errors (lean4-show-callers))
+       (let ((buf (seq-find (lambda (b) (string-match-p "call hierarchy" (buffer-name b)))
+                            (buffer-list))))
+         (and buf (with-current-buffer buf
+                    (string-match-p "swap_again" (buffer-string))))))
+     "the callers of and_swap")))
 
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here

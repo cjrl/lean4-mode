@@ -10,6 +10,14 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- Statements only (`lean4-fold.el`): `C-c C-s` folds every proof and
+  definition body, leaving the statements, and `C-c C-f` folds the
+  declaration at point. Folds show how many lines they hide and flag a
+  hidden `sorry`; clicking or Isearch opens them; Evil's fold keys work.
+- `C-c C-w` (`lean4-show-callers`) shows the call hierarchy of the
+  declaration at point (Eglot 1.18 or newer).
+- `C-c C-a` (`lean4-insert-hints`) writes the inlay hints on the current
+  line (automatically bound implicits) into the text.
 - Breadcrumbs and the sticky statement (`lean4-sticky.el`): the header
   line shows the namespaces, sections and declaration around point, as
   clickable crumbs; a window scrolled into a declaration pins its whole
