@@ -202,8 +202,9 @@ LIMIT; at LIMIT if there is none."
   "Return SCOPES with the innermost scope closed by `end NAME' removed.
 A named `end' closes up to the matching scope; an unmatched one
 closes only the innermost."
-  (let ((tail (and name
-                   (cl-member-if (lambda (s) (equal (nth 1 s) name)) scopes))))
+  (let ((tail (and name scopes)))
+    (while (and tail (not (equal (nth 1 (car tail)) name)))
+      (setq tail (cdr tail)))
     (cond (tail (cdr tail))
           (t (cdr scopes)))))
 
