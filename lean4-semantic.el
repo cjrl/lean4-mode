@@ -204,6 +204,12 @@ The end is estimated from the window height, rather than with
             (progn (goto-char end) (forward-line lean4-semantic-margin)
                    (line-end-position))))))
 
+(defun lean4-semantic--doc-version ()
+  "Return the LSP version of the current buffer's text.
+Read through Eglot's identifier, as the variable holding it was renamed
+\(`eglot--versioned-identifier', `eglot--docver' since Eglot 1.27)."
+  (plist-get (eglot--VersionedTextDocumentIdentifier) :version))
+
 (defun lean4-semantic-fetch ()
   "Fetch and apply semantic tokens for the visible part of the buffer."
   (setq lean4-semantic--timer nil)
@@ -212,7 +218,7 @@ The end is estimated from the window height, rather than with
         (setq lean4-semantic--again t)
       (let* ((buf (current-buffer))
              (region (lean4-semantic--region))
-             (version eglot--versioned-identifier))
+             (version (lean4-semantic--doc-version)))
         (setq lean4-semantic--in-flight t
               lean4-semantic--again nil)
         ;; Make sure the server has our latest text before asking.
@@ -228,7 +234,7 @@ The end is estimated from the window height, rather than with
              (with-current-buffer buf
                (setq lean4-semantic--in-flight nil)
                (if (and lean4-semantic-mode
-                        (eq version eglot--versioned-identifier))
+                        (equal version (lean4-semantic--doc-version)))
                    (lean4-semantic-apply
                     (car region) (cdr region)
                     (lean4-semantic-decode

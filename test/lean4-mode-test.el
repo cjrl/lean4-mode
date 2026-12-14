@@ -1768,12 +1768,13 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
   `(with-temp-buffer
      (insert "example : True := trivial\n")
      (let ((requests nil)
-           (eglot--versioned-identifier 1))
+           (doc-version 1))
        (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'fake))
                  ((symbol-function 'eglot--capabilities)
                   (lambda (_) '(:semanticTokensProvider (:legend (:tokenTypes ["keyword"]) :range t))))
                  ((symbol-function 'eglot--signal-textDocument/didChange) #'ignore)
                  ((symbol-function 'eglot--TextDocumentIdentifier) (lambda () '(:uri "file:///x")))
+                 ((symbol-function 'lean4-semantic--doc-version) (lambda () doc-version))
                  ((symbol-function 'jsonrpc-async-request)
                   (lambda (_server method _params &rest args)
                     (push (list method (plist-get args :success-fn)) requests))))
@@ -1792,7 +1793,7 @@ COL is 1-based, as compile.el stores it; Lean reports 0-based columns."
 (ert-deftest lean4-semantic-drops-stale-replies ()
   (lean4-semantic-test--with-fake-server
     (lean4-semantic-fetch)
-    (setq eglot--versioned-identifier 2)          ; edited meanwhile
+    (setq doc-version 2)                          ; edited meanwhile
     (funcall (nth 1 (car requests)) '(:data [0 0 7 0 0]))
     (should-not (seq-some (lambda (ov) (overlay-get ov 'lean4-semantic))
                           (overlays-in (point-min) (point-max))))
