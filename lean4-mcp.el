@@ -156,6 +156,9 @@ Lean would start over, imports included."
   (let ((stale (and (file-exists-p buffer-file-name)
                     (not (verify-visited-file-modtime (current-buffer))))))
     (cond
+     ((not (file-exists-p buffer-file-name))
+      "WARNING: this file no longer exists on disk; these results are for the Emacs \
+buffer that is still open. If you renamed it, ask about the new file.")
      ((and stale (buffer-modified-p))
       "WARNING: the file changed on disk, but its Emacs buffer has unsaved edits. \
 These results are for the buffer, not the file on disk. Ask the user to resolve this.")
@@ -234,7 +237,10 @@ wrong; the string is \"timeout\" if Lean took too long."
   (let ((buf (current-buffer)))
     (cl-flet ((finish (result err)
                 (if (buffer-live-p buf)
-                    (with-current-buffer buf (funcall callback result err))
+                    (with-current-buffer buf
+                      (save-restriction
+                        (widen)
+                        (funcall callback result err)))
                   (funcall callback nil "The buffer was closed"))))
       (jsonrpc-async-request
        server method params
@@ -259,31 +265,46 @@ Once all have answered call CALLBACK with the answers, in order."
                                (when (zerop (cl-decf left))
                                  (funcall callback (append answers nil))))))))))
 
+(defun lean4-mcp--at-sorry-p ()
+  "Return non-nil if point is on a `sorry' or `admit'."
+  (and (looking-at-p "[[:alpha:]]")
+       (member (thing-at-point 'symbol t) '("sorry" "admit"))))
+
 (defun lean4-mcp--goal-at (server pos callback)
   "Call CALLBACK with a description of the goals at POS, asking SERVER.
-In a term rather than a tactic proof, that is the expected type."
+In a term rather than a tactic proof, that is the expected type.  So it
+is at a `sorry' standing for a term inside a tactic, as in
+`have h : p := sorry': the tactic's goals are not what is missing there."
   (save-excursion
     (goto-char pos)
     (let ((params (eglot--TextDocumentPositionParams)))
-      (cl-flet ((failure (err)
-                  (if (equal err "timeout")
-                      "Lean is still elaborating this; ask again."
-                    (concat "Lean could not answer: " err))))
-        (lean4-mcp--request
-         server :$/lean/plainGoal params
-         (lambda (result err)
-           (let ((goals (append (plist-get result :goals) nil)))
-             (cond
-              (err (funcall callback (failure err)))
-              (goals (funcall callback (string-join goals "\n\n")))
-              (result (funcall callback "No goals"))
-              (t (lean4-mcp--request
-                  server :$/lean/plainTermGoal params
-                  (lambda (result err)
-                    (funcall callback
-                             (cond (err (failure err))
-                                   ((plist-get result :goal))
-                                   (t "No goal here"))))))))))))))
+      (cl-labels
+          ((failure (err)
+             (if (equal err "timeout")
+                 "Lean is still elaborating this; ask again."
+               (concat "Lean could not answer: " err)))
+           ;; Both call NEXT if there is no goal of their kind.
+           (tactic (next)
+             (lean4-mcp--request
+              server :$/lean/plainGoal params
+              (lambda (result err)
+                (let ((goals (append (plist-get result :goals) nil)))
+                  (cond (err (funcall callback (failure err)))
+                        (goals (funcall callback (string-join goals "\n\n")))
+                        (result (funcall callback "No goals"))
+                        (t (funcall next)))))))
+           (term (next)
+             (lean4-mcp--request
+              server :$/lean/plainTermGoal params
+              (lambda (result err)
+                (cond (err (funcall callback (failure err)))
+                      ((plist-get result :goal)
+                       (funcall callback (plist-get result :goal)))
+                      (t (funcall next))))))
+           (none () (funcall callback "No goal here")))
+        (if (lean4-mcp--at-sorry-p)
+            (term (lambda () (tactic #'none)))
+          (tactic (lambda () (term #'none))))))))
 
 ;;;; Tools
 
@@ -342,14 +363,20 @@ In a term rather than a tactic proof, that is the expected type."
                                                   places goals)
                                        "\n\n"))))))))
 
+(defun lean4-mcp--format-position (position)
+  "Return POSITION, an LSP position, as line:column.
+LSP counts columns in UTF-16 units; the tools count characters."
+  (save-excursion
+    (goto-char (eglot--lsp-position-to-point position))
+    (format "%d:%d" (1+ (plist-get position :line))
+            (1+ (- (point) (line-beginning-position))))))
+
 (defun lean4-mcp--format-diagnostic (diag)
   "Return DIAG, an LSP diagnostic, as text."
-  (let* ((range (or (plist-get diag :fullRange) (plist-get diag :range)))
-         (start (plist-get range :start))
-         (end (plist-get range :end)))
-    (format "%d:%d-%d:%d %s: %s"
-            (1+ (plist-get start :line)) (1+ (plist-get start :character))
-            (1+ (plist-get end :line)) (1+ (plist-get end :character))
+  (let ((range (or (plist-get diag :fullRange) (plist-get diag :range))))
+    (format "%s-%s %s: %s"
+            (lean4-mcp--format-position (plist-get range :start))
+            (lean4-mcp--format-position (plist-get range :end))
             (pcase (plist-get diag :severity)
               (1 "error") (2 "warning") (_ "info"))
             (string-trim-right (plist-get diag :message)))))

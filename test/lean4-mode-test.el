@@ -2117,6 +2117,20 @@ end
     ;; The user's edits are never thrown away.
     (should (string-suffix-p "-- mine\n" (buffer-string)))))
 
+;; An assistant that renames a file must not be told about the old one.
+(ert-deftest lean4-test-mcp-warns-of-deleted-files ()
+  (lean4-mcp-test--with-file "theorem a : True := trivial\n"
+    (delete-file file)
+    (should (string-match-p "\\`WARNING: .*no longer exists"
+                            (car (lean4-mcp-test--call "statements" :file file))))))
+
+(ert-deftest lean4-test-mcp-columns-count-characters ()
+  (lean4-mcp-test--with-file "def 𝓧x : Nat := 𝓨\n"
+    (should (equal (lean4-mcp--format-diagnostic
+                    '(:range (:start (:line 0 :character 17) :end (:line 0 :character 19))
+                      :severity 1 :message "unknown"))
+                   "1:17-1:18 error: unknown"))))
+
 (ert-deftest lean4-test-mcp-statements ()
   (lean4-mcp-test--with-file lean4-sticky-test-source
     (let ((text (car (lean4-mcp-test--call "statements" :file file))))

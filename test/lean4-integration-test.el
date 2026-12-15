@@ -605,5 +605,47 @@ differ between versions (`eglot-error', `refactor-error', ...)."
             (when server (ignore-errors (eglot-shutdown server)))))
         (delete-file file)))))
 
+;; Lean's goals at the term `sorry' of a tactic are those after the tactic.
+(ert-deftest lean4-itest-mcp-goals-of-sorries ()
+  "Each `sorry' is listed with what it stands for, however it is written."
+  (skip-unless (executable-find "lake"))
+  (let ((file (expand-file-name "Demo/Sorries.lean" (lean4-itest--project)))
+        buf)
+    (with-temp-file file
+      (insert "theorem a (p q : Prop) (h : p) : p ∧ q := by\n"
+              "  have k : q := sorry\n"
+              "  exact ⟨h, k⟩\n"
+              "theorem b (p q : Prop) (h : p) : p ∧ q := by\n"
+              "  exact ⟨h, sorry⟩\n"
+              "theorem c (p : Prop) : p := sorry\n"
+              "theorem d (p q : Prop) (h : p) : p ∧ q := by\n"
+              "  refine ⟨h, ?_⟩; sorry\n"
+              "def 𝓧x : Nat := 𝓨\n"))
+    (unwind-protect
+        (progn
+          (setq buf (find-file-noselect file))
+          (with-current-buffer buf
+            (set-window-buffer (selected-window) buf)
+            (run-hooks 'post-command-hook)
+            (lean4-itest--wait-until #'eglot-current-server "server connection")
+            (let ((text (lean4-itest--mcp "sorries" :file file)))
+              (dolist (goal '("2:17 in theorem a\np q : Prop\nh : p\n⊢ q"
+                              "5:13 in theorem b\np q : Prop\nh : p\n⊢ q"
+                              "6:29 in theorem c\np : Prop\n⊢ p"
+                              "8:19 in theorem d\np q : Prop\nh : p\n⊢ q"))
+                (should (string-match-p (concat "## " (regexp-quote goal) "\\(\n\\|\\'\\)")
+                                        text))))
+            ;; Columns count characters, not UTF-16 units; a narrowed
+            ;; buffer is still checked whole.
+            (narrow-to-region (point-min) (1+ (point-min)))
+            (should (string-match-p "^9:17-9:18 error"
+                                    (lean4-itest--mcp "diagnostics" :file file)))))
+      (when buf
+        (let ((server (with-current-buffer buf (eglot-current-server))))
+          (with-current-buffer buf (set-buffer-modified-p nil))
+          (kill-buffer buf)
+          (when server (ignore-errors (eglot-shutdown server)))))
+      (delete-file file))))
+
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here
