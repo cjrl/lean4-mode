@@ -53,9 +53,11 @@ theorem swap_again (p q : Prop) (hp : p) (hq : q) : q ∧ p :=
   "Return the toolchain string for the test project."
   (or (getenv "LEAN4_TEST_TOOLCHAIN")
       (with-temp-buffer
-        (call-process "lean" nil t nil "--version")
+        ;; Only stdout: elan reports its own updates, versions and all,
+        ;; on stderr.
+        (call-process "lean" nil '(t nil) nil "--version")
         (goto-char (point-min))
-        (when (re-search-forward "version \\([0-9][^ ,]*\\)" nil t)
+        (when (re-search-forward "^Lean (version \\([0-9][^ ,]*\\)" nil t)
           (concat "leanprover/lean4:v" (match-string 1))))))
 
 (defun lean4-itest--project ()

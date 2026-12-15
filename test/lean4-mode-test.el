@@ -2060,6 +2060,8 @@ end
       (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov t)
       (should (overlay-get ov 'invisible)))))
 
+(defvar trusted-content)
+
 (ert-deftest lean4-test-flymake-list-eldoc-shows-full-message ()
   "In Flymake's own diagnostics list, eldoc has the whole message."
   (with-temp-buffer
@@ -2068,6 +2070,8 @@ end
     (delay-mode-hooks (lean4-mode))
     (let* ((source (current-buffer))
            (full "unsolved goals\na b : Nat\n⊢ b = a")
+           ;; Newer Flymake runs unknown backends only in trusted buffers.
+           (trusted-content :all)
            (flymake-diagnostic-functions
             (list (lambda (report &rest _)
                     (funcall report
