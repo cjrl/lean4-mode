@@ -538,5 +538,72 @@ differ between versions (`eglot-error', `refactor-error', ...)."
                     (string-match-p "swap_again" (buffer-string))))))
      "the callers of and_swap")))
 
+(defun lean4-itest--mcp (name &rest args)
+  "Return the text the MCP tool NAME answers to ARGS."
+  (let (result)
+    (lean4-mcp--call-tool name args (lambda (r) (setq result r)))
+    (lean4-itest--wait-until (lambda () result) (concat "the MCP tool " name))
+    (should (eq (plist-get result :isError) :json-false))
+    (plist-get (aref (plist-get result :content) 0) :text)))
+
+(ert-deftest lean4-itest-mcp-proves-a-theorem ()
+  "Follow an assistant from a sorry to a checked proof, editing on disk."
+  (skip-unless (executable-find "lake"))
+  (let* ((file (expand-file-name "Demo/Mcp.lean" (lean4-itest--project)))
+         (reopened 0)
+         (count (lambda (_server method &rest _)
+                  (when (memq method '(:textDocument/didClose :textDocument/didOpen))
+                    (cl-incf reopened))))
+         buf)
+    (cl-flet ((write (proof)
+                (with-temp-file file
+                  (insert "theorem sw (p q : Prop) (hp : p) (hq : q) : q ∧ p := by\n"
+                          "  constructor\n" proof "\ntheorem one : 1 = 1 := rfl\n"))))
+      (write "  · sorry\n  · exact hp\n")
+      (unwind-protect
+          (progn
+            (setq buf (find-file-noselect file))
+            (with-current-buffer buf
+              (set-window-buffer (selected-window) buf)
+              (run-hooks 'post-command-hook)
+              (lean4-itest--wait-until #'eglot-current-server "server connection")
+              (advice-add 'jsonrpc-notify :before count)
+              (let ((text (lean4-itest--mcp "sorries" :file file)))
+                (should (string-match-p "1 sorries" text))
+                (should (string-match-p "3:5 in theorem sw" text))
+                (should (string-match-p "hq : q\n⊢ q" text)))
+              (let ((text (lean4-itest--mcp "goal" :file file :line 2)))
+                (should (string-match-p "Before the line\np q : Prop" text))
+                (should (string-match-p "⊢ q ∧ p" text))
+                (should (string-match-p "After the line\ncase left" text)))
+              ;; Without a file or line: where the user is.
+              (goto-char (point-min))
+              (search-forward "· exact ")
+              (set-window-point (selected-window) (point))
+              (let ((text (lean4-itest--mcp "goal")))
+                (should (string-match-p "^4:   · exact hp\n" text))
+                (should (string-match-p "Before the line\n\\(.+\n\\)+⊢ p" text))
+                (should (string-match-p "At the cursor\nNo goals" text)))
+              (should (string-match-p "0 errors, 1 warnings"
+                                      (lean4-itest--mcp "diagnostics" :file file)))
+              ;; A wrong proof, then a right one.
+              (write "  · exact hp\n  · exact hp\n")
+              (let ((text (lean4-itest--mcp "diagnostics" :file file)))
+                (should (string-match-p "1 errors" text))
+                (should-not (string-match-p "without errors" text))
+                (should (string-match-p "3:[0-9]+-3:[0-9]+ error: .*mismatch" text)))
+              (write "  · exact hq\n  · exact hp\n")
+              (should (string-match-p "0 errors, 0 warnings\n\nLean has checked the whole file"
+                                      (lean4-itest--mcp "diagnostics" :file file)))
+              ;; Lean kept the document open throughout.
+              (should (= reopened 0))))
+        (advice-remove 'jsonrpc-notify count)
+        (when buf
+          (let ((server (with-current-buffer buf (eglot-current-server))))
+            (with-current-buffer buf (set-buffer-modified-p nil))
+            (kill-buffer buf)
+            (when server (ignore-errors (eglot-shutdown server)))))
+        (delete-file file)))))
+
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here

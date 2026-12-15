@@ -145,6 +145,32 @@ not the server's folding ranges, which would hide whole commands.
   as ` {α}` in `def id (x : α)`. `C-c C-a` writes the hints on the current
   line into the text, as double-clicking one does in VS Code.
 
+### AI assistants (MCP)
+
+Claude Code and other assistants that speak the Model Context Protocol
+can ask Emacs what Lean sees. Set `lean4-mcp` to `t`, then run
+`M-x lean4-mcp-setup` once to register Emacs with Claude Code.
+
+| Tool          | What it answers                                          |
+|---------------|----------------------------------------------------------|
+| `goal`        | the proof state at your cursor, or around a line         |
+| `diagnostics` | errors and warnings, once Lean has checked the file      |
+| `statements`  | a file's declarations without their proofs               |
+| `sorries`     | every `sorry` with its goal                              |
+
+Answers come from Emacs's own Lean server, so Mathlib isn't loaded twice,
+and include your unsaved edits. The tools only read: the assistant edits
+files on disk as usual. While the server runs, Lean buffers pick up such
+edits by themselves, as small changes, so Lean rechecks from the edit on
+rather than starting over. Buffers with unsaved edits are left alone, and
+the assistant is told.
+
+The server listens on this machine only (port `lean4-mcp-port`) and needs
+a token, kept in `~/.local/state/lean4-mode/mcp-token`. It opens a file
+that isn't open yet only if you have its project open. If several Emacsen
+run, the first one answers. For other MCP clients, give them the URL
+`http://127.0.0.1:8737/mcp` and the header `Authorization: Bearer TOKEN`.
+
 ### The built-in goal buffer
 
 The Emacs-native alternative to the infoview. `C-c C-i` shows goals and messages in an ordinary Emacs buffer, which works
@@ -234,6 +260,7 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 | `lean4-semantic-highlighting`    | `t`                | colours from the server's token classes     |
 | `lean4-sticky`                   | `t`                | breadcrumbs and the pinned statement        |
 | `lean4-sticky-max-lines`         | `8`                | longest statement to pin in full            |
+| `lean4-mcp`                      | `nil`              | `t` to let AI assistants query Lean (MCP)   |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-input-method`             | `abbrev`           | `quail` for the old input method            |
 | `lean4-abbrev-user-abbreviations`| `nil`              | your own abbreviations                      |

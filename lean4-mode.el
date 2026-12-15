@@ -56,6 +56,7 @@
 (require 'lean4-semantic)
 (require 'lean4-sticky)
 (require 'lean4-fold)
+(require 'lean4-mcp)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -505,6 +506,7 @@ Invokes `lean4-mode-hook'."
   (setq-local next-error-function 'flymake-goto-next-error)
   (when lean4-sticky (lean4-sticky-mode 1))
   (add-to-invisibility-spec 'lean4-fold)
+  (when lean4-mcp (lean4-mcp-start))
 
   (if (fboundp 'electric-indent-local-mode)
       (electric-indent-local-mode -1))

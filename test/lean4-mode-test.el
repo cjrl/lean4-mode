@@ -2060,6 +2060,155 @@ end
       (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov t)
       (should (overlay-get ov 'invisible)))))
 
+;;;; MCP
+
+(defmacro lean4-mcp-test--with-file (text &rest body)
+  "Run BODY in a `lean4-mode' buffer visiting a file holding TEXT."
+  (declare (indent 1) (debug (form body)))
+  `(let* ((dir (make-temp-file "lean4-mcp-" t))
+          (file (expand-file-name "T.lean" dir))
+          (lean4-standalone-server-command nil)
+          buf)
+     (unwind-protect
+         (progn
+           (with-temp-file file (insert ,text))
+           (setq buf (find-file-noselect file))
+           (with-current-buffer buf ,@body))
+       (when buf (with-current-buffer buf (set-buffer-modified-p nil)) (kill-buffer buf))
+       (delete-directory dir t))))
+
+(defun lean4-mcp-test--call (name &rest args)
+  "Return (TEXT . ERROR-P) from calling the tool NAME with ARGS."
+  (let (result)
+    (lean4-mcp--call-tool name args (lambda (r) (setq result r)))
+    (cons (plist-get (aref (plist-get result :content) 0) :text)
+          (eq (plist-get result :isError) t))))
+
+(ert-deftest lean4-test-mcp-disk-edits-are-small-changes ()
+  (lean4-mcp-test--with-file "theorem a : True := by\n  sorry\n\n-- λ end\n"
+    (let (changes closed)
+      (add-hook 'after-change-functions
+                (lambda (beg end len) (push (list (buffer-substring beg end) len) changes)) nil t)
+      (add-hook 'before-revert-hook (lambda () (setq closed t)) nil t)
+      (goto-char (point-max))
+      (dolist (new '("theorem a : True := by\n  trivial\n\n-- λ end\n"
+                     "theorem A : True := by\n  trivial\n\n-- λ end\n" ; case matters
+                     "aa" "aaa" "a" "" "λ→λ\n"))
+        (with-temp-file file (insert new))
+        (lean4-mcp--revert t t)
+        (should (equal (buffer-string) new))
+        (should-not (buffer-modified-p))
+        (should (verify-visited-file-modtime)))
+      ;; Only the proof changed first, and Eglot was not told to reopen.
+      (setq changes (nreverse changes))
+      (should (equal (nth 0 changes) '("" 5)))
+      (should (equal (nth 1 changes) '("trivial" 0)))
+      (should-not closed))))
+
+(ert-deftest lean4-test-mcp-warns-of-unsaved-edits ()
+  (lean4-mcp-test--with-file "theorem a : True := trivial\n"
+    (should-not (lean4-mcp--sync))
+    (goto-char (point-max))
+    (insert "-- mine\n")
+    (should (string-prefix-p "Note: the Emacs buffer has unsaved" (lean4-mcp--sync)))
+    (with-temp-file file (insert "-- theirs\n"))
+    (set-visited-file-modtime '(0 0))
+    (should (string-prefix-p "WARNING" (lean4-mcp--sync)))
+    ;; The user's edits are never thrown away.
+    (should (string-suffix-p "-- mine\n" (buffer-string)))))
+
+(ert-deftest lean4-test-mcp-statements ()
+  (lean4-mcp-test--with-file lean4-sticky-test-source
+    (let ((text (car (lean4-mcp-test--call "statements" :file file))))
+      (should (string-match-p "^[0-9]+:     b = a := by$" text))
+      (should-not (string-match-p "subst h" text))
+      (should (string-match-p "^[0-9]+:   x : ℕ$" text))
+      (should-not (string-match-p "unfinished" text))))
+  (lean4-mcp-test--with-file "theorem a : True := by\n  -- sorry\n  sorry\n"
+    (should (string-match-p "1: theorem a : True := by  -- \\[unfinished"
+                            (car (lean4-mcp-test--call "statements" :file file))))))
+
+(ert-deftest lean4-test-mcp-refuses-files-outside-open-projects ()
+  (let ((other (make-temp-file "lean4-mcp-" nil ".lean")))
+    (unwind-protect
+        (progn
+          (should (cdr (lean4-mcp-test--call "statements" :file other)))
+          (should-not (find-buffer-visiting other)))
+      (delete-file other)))
+  (dolist (bad '("/etc/passwd" "T.lean" "/ssh:host:/T.lean" 3))
+    (should (cdr (lean4-mcp-test--call "statements" :file bad))))
+  (should (cdr (lean4-mcp-test--call "no-such-tool"))))
+
+(ert-deftest lean4-test-mcp-protocol ()
+  (cl-flet ((ask (&rest message)
+              (let ((response 'none))
+                (lean4-mcp--handle message (lambda (r) (setq response r)))
+                response)))
+    (let ((r (plist-get (ask :id 0 :method "initialize"
+                             :params '(:protocolVersion "2025-03-26"))
+                        :result)))
+      (should (equal (plist-get r :protocolVersion) "2025-03-26")))
+    (should (equal (plist-get (plist-get (ask :id 1 :method "initialize"
+                                              :params '(:protocolVersion "1999-01-01"))
+                                         :result)
+                              :protocolVersion)
+                   (car lean4-mcp--versions)))
+    (should-not (ask :method "notifications/initialized"))
+    (should (= (plist-get (plist-get (ask :id 2 :method "nope") :error) :code) -32601))
+    (let ((json (json-parse-string
+                 (json-serialize (ask :id 3 :method "tools/list")
+                                 :null-object nil :false-object :json-false))))
+      (should (equal (mapcar (lambda (tool) (gethash "name" tool))
+                             (gethash "tools" (gethash "result" json)))
+                     '("goal" "diagnostics" "statements" "sorries"))))))
+
+(ert-deftest lean4-test-mcp-http ()
+  "Requests need the token; split and joined requests both work."
+  (let* ((state (make-temp-file "lean4-state-" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" state) process-environment))
+         (lean4-mcp--process nil)
+         (lean4-mcp-port (with-temp-buffer ; a free one
+                           (let ((p (make-network-process :name "t" :server t :service t
+                                                          :host "127.0.0.1" :family 'ipv4)))
+                             (prog1 (process-contact p :service) (delete-process p)))))
+         (body "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}")
+         (out "")
+         conn)
+    (cl-flet* ((request (method path headers body)
+                 (format "%s %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: %d\r\n\r\n%s"
+                         method path headers (length body) body))
+               (exchange (&rest parts)
+                 (setq out "")
+                 (dolist (part parts)
+                   (process-send-string conn part)
+                   (accept-process-output nil 0.1))
+                 (accept-process-output conn 0.2)
+                 out))
+      (unwind-protect
+          (progn
+            (lean4-mcp-start)
+            (should (= (file-modes (lean4-mcp--token-file)) #o600))
+            (setq conn (make-network-process :name "c" :host "127.0.0.1" :coding 'binary
+                                             :service lean4-mcp-port
+                                             :filter (lambda (_ s) (setq out (concat out s)))))
+            (let* ((auth (format "Authorization: Bearer %s\r\n" (lean4-mcp--token)))
+                   (good (request "POST" "/mcp" auth body)))
+              (should (string-prefix-p "HTTP/1.1 200" (exchange good)))
+              (should (string-match-p "\"id\":7" out))
+              (should (string-prefix-p "HTTP/1.1 200"
+                                       (exchange (substring good 0 30) (substring good 30))))
+              (should (= 3 (length (split-string (exchange (concat good good)) "HTTP/1.1 200"))))
+              (dolist (bad (list "" "Authorization: Bearer nope\r\n"
+                                 (concat auth "Origin: http://evil.example\r\n")))
+                (should (string-prefix-p "HTTP/1.1 401"
+                                         (exchange (request "POST" "/mcp" bad body)))))
+              (should (string-prefix-p "HTTP/1.1 405" (exchange (request "GET" "/mcp" auth ""))))
+              (should (string-prefix-p "HTTP/1.1 400"
+                                       (exchange (request "POST" "/mcp" auth "nonsense"))))))
+        (when conn (delete-process conn))
+        (lean4-mcp-stop)
+        (delete-directory state t)))))
+
 (defvar trusted-content)
 
 (ert-deftest lean4-test-flymake-list-eldoc-shows-full-message ()
