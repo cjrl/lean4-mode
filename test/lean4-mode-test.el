@@ -2060,6 +2060,40 @@ end
       (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov t)
       (should (overlay-get ov 'invisible)))))
 
+(ert-deftest lean4-test-flymake-list-eldoc-shows-full-message ()
+  "In Flymake's own diagnostics list, eldoc has the whole message."
+  (with-temp-buffer
+    (rename-buffer "Eldoc.lean" t)
+    (insert "def x := y\n")
+    (delay-mode-hooks (lean4-mode))
+    (let* ((source (current-buffer))
+           (full "unsolved goals\na b : Nat\n⊢ b = a")
+           (flymake-diagnostic-functions
+            (list (lambda (report &rest _)
+                    (funcall report
+                             (list (flymake-make-diagnostic
+                                    source 1 4 :error full
+                                    '((eglot-lsp-diag)))))))))
+      (flymake-mode 1)
+      (flymake-start)
+      (should (= (length (flymake-diagnostics)) 1))
+      (flymake-show-buffer-diagnostics)
+      (let ((list-buffer (get-buffer (flymake--diagnostics-buffer-name)))
+            shown)
+        (unwind-protect
+            (with-current-buffer list-buffer
+              (goto-char (point-min))
+              (should (tabulated-list-get-id))
+              (should (memq #'lean4--flymake-diagnostics-eldoc
+                            eldoc-documentation-functions))
+              (lean4--flymake-diagnostics-eldoc
+               (lambda (doc &rest _) (setq shown doc)))
+              (should (equal shown full))
+              ;; Off any entry there is nothing to show.
+              (goto-char (point-max))
+              (should-not (lean4--flymake-diagnostics-eldoc #'ignore)))
+          (kill-buffer list-buffer))))))
+
 (ert-deftest lean4-sticky-header-line ()
   (lean4-sticky-test--with-source
     (set-window-buffer (selected-window) (current-buffer))

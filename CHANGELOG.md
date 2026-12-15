@@ -45,6 +45,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   Emacs 30.2 as well as the built-in Eglot.
 
 ### Fixed
+- Eldoc in Flymake's diagnostics list (`C-c C-l`) signalled
+  `wrong-type-argument flymake--diag` instead of showing the full message.
 - Going to a definition outside any Lean project (the core library in
   the toolchain, say) left that file without a server, so it had no
   goals, hovers or diagnostics and the infoview could not show it. Such

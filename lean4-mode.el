@@ -633,7 +633,8 @@ returned unchanged."
   "Eldoc documentation function for the flymake diagnostics buffer.
 Passes the full (untruncated) Lean 4 diagnostic message for the entry
 at point to CALLBACK."
-  (let ((diag (tabulated-list-get-id)))
+  ;; Each entry's id is a plist holding the diagnostic.
+  (let ((diag (plist-get (tabulated-list-get-id) :diagnostic)))
     (when diag
       (let* ((data (flymake-diagnostic-data diag))
              (full-msg (cdr (assoc 'lean4-full-message data)))
