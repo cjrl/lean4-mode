@@ -145,11 +145,49 @@ not the server's folding ranges, which would hide whole commands.
   as ` {α}` in `def id (x : α)`. `C-c C-a` writes the hints on the current
   line into the text, as double-clicking one does in VS Code.
 
-### AI assistants (MCP)
+### Asking Claude
 
-Claude Code and other assistants that speak the Model Context Protocol
-can ask Emacs what Lean sees. Set `lean4-mcp` to `t`, then run
-`M-x lean4-mcp-setup` once to register Emacs with Claude Code.
+With [Claude Code](https://claude.com/claude-code) installed, put the
+cursor on a goal, a proof or a statement and press:
+
+| Key         | Claude will                                            | Edits |
+|-------------|--------------------------------------------------------|-------|
+| `C-c C-c p` | prove the goal, or fill in the `sorry`                 | yes   |
+| `C-c C-c e` | explain the declaration or the region in plain English | no    |
+| `C-c C-c g` | explain what is left to prove here                     | no    |
+| `C-c C-c h` | give a hint without giving the proof away              | no    |
+| `C-c C-c s` | simplify the proof                                     | yes   |
+| `C-c C-c x` | fix the errors                                         | yes   |
+| `C-c C-c d` | write a docstring                                      | yes   |
+| `C-c C-c a` | do what you type                                       | yes   |
+
+The answer appears in a chat beside the code, one per project. RET there
+asks a follow-up, `C-c C-c k` stops Claude, `C-c C-c n` starts over and
+`C-c C-c c` goes to the chat. Requests made while Claude is busy wait.
+
+There is nothing to set up: Emacs starts Claude connected to its own Lean
+server (see below). The file is saved first, edits appear in the buffer as
+they are made, and undo takes them back. Claude can read, search and edit
+files but has no shell, and for the requests marked "no" edits are refused
+(unless your own Claude Code settings always allow them). Your code is
+sent to Anthropic, as with any use of Claude Code, and counts towards your
+usage.
+
+`lean4-claude-arguments` adds command-line options, such as a model. For
+commands of your own, use `lean4-claude-request`:
+
+```elisp
+(defun my-lean-generalize ()
+  (interactive)
+  (lean4-claude-request "Generalize %s" "Suggest how to generalize this theorem."))
+```
+
+### Other AI assistants (MCP)
+
+Claude Code in a terminal, and other assistants that speak the Model
+Context Protocol, can ask Emacs what Lean sees too. Set `lean4-mcp` to
+`t`, then run `M-x lean4-mcp-setup` once to register Emacs with Claude
+Code.
 
 | Tool          | What it answers                                          |
 |---------------|----------------------------------------------------------|
@@ -168,7 +206,7 @@ the assistant is told.
 The server listens on this machine only (port `lean4-mcp-port`) and needs
 a token, kept in `~/.local/state/lean4-mode/mcp-token`. It opens a file
 that isn't open yet only if you have its project open. If several Emacsen
-run, the first one answers. For other MCP clients, give them the URL
+run, the first one answers there. For other MCP clients, give them the URL
 `http://127.0.0.1:8737/mcp` and the header `Authorization: Bearer TOKEN`.
 
 ### The built-in goal buffer
@@ -260,6 +298,7 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 | `lean4-semantic-highlighting`    | `t`                | colours from the server's token classes     |
 | `lean4-sticky`                   | `t`                | breadcrumbs and the pinned statement        |
 | `lean4-sticky-max-lines`         | `8`                | longest statement to pin in full            |
+| `lean4-claude-arguments`         | `nil`              | more options for Claude Code                |
 | `lean4-mcp`                      | `nil`              | `t` to let AI assistants query Lean (MCP)   |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-input-method`             | `abbrev`           | `quail` for the old input method            |

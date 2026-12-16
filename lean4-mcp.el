@@ -30,8 +30,9 @@
 ;; edits are brought into the buffer as small changes (see
 ;; `lean4-mcp--revert'), so Lean re-elaborates only from there on.
 ;;
-;; Set `lean4-mcp' to t to start it with `lean4-mode', and run
-;; `lean4-mcp-setup' once to register it with Claude Code.
+;; The commands of `lean4-claude' start it themselves.  To use it from
+;; outside Emacs, set `lean4-mcp' to t to start it with `lean4-mode', and
+;; run `lean4-mcp-setup' once to register it with Claude Code.
 ;;
 ;; It listens on the loopback interface only and every request needs a
 ;; secret token.  No request blocks Emacs: Lean is asked asynchronously
@@ -144,6 +145,7 @@ Lean would start over, imports included."
                                       (with-current-buffer new (char-before new-end))))
                         (cl-decf end)
                         (cl-decf new-end))
+                      (undo-boundary) ; so each edit is undone by itself
                       (atomic-change-group
                         (goto-char beg)
                         (delete-region beg end)
@@ -659,33 +661,42 @@ it provable unless asked to.")))
 
 ;;;; Commands
 
+(defun lean4-mcp--listen (port)
+  "Listen on PORT, or on any free one if it is t."
+  (make-network-process :name "lean4-mcp" :server t :host "127.0.0.1"
+                        :service port :family 'ipv4
+                        :coding 'binary :noquery t
+                        :filter #'lean4-mcp--filter))
+
 (defun lean4-mcp-url ()
   "Return the URL of the MCP server."
-  (format "http://127.0.0.1:%d/mcp" lean4-mcp-port))
+  (format "http://127.0.0.1:%d/mcp"
+          (if (process-live-p lean4-mcp--process)
+              (process-contact lean4-mcp--process :service)
+            lean4-mcp-port)))
 
 ;;;###autoload
 (defun lean4-mcp-start ()
-  "Start the MCP server, unless it is running."
+  "Start the MCP server, unless it is running.
+If `lean4-mcp-port' is taken, usually by another Emacs, use a free one:
+`lean4-claude' finds it there, other clients talk to that other Emacs."
   (interactive)
   (unless (process-live-p lean4-mcp--process)
     (lean4-mcp--token)
     (condition-case err
         (progn
           (setq lean4-mcp--process
-                (make-network-process :name "lean4-mcp" :server t :host "127.0.0.1"
-                                      :service lean4-mcp-port :family 'ipv4
-                                      :coding 'binary :noquery t
-                                      :filter #'lean4-mcp--filter))
+                (condition-case nil
+                    (lean4-mcp--listen lean4-mcp-port)
+                  (file-error (lean4-mcp--listen t))))
           (add-hook 'window-selection-change-functions #'lean4-mcp--note-buffer)
           (add-hook 'window-buffer-change-functions #'lean4-mcp--note-buffer)
           (add-hook 'lean4-mode-hook #'lean4-mcp--setup-buffer)
           (dolist (buf (buffer-list))
             (when (lean4-mcp--lean-buffer-p buf)
               (with-current-buffer buf (lean4-mcp--setup-buffer)))))
-      (file-error
-       ;; Usually another Emacs has it; don't get in the way of `lean4-mode'.
-       (message "lean4-mcp: cannot listen on port %d: %s"
-                lean4-mcp-port (error-message-string err))))))
+      (file-error ; don't get in the way of `lean4-mode'
+       (message "lean4-mcp: cannot listen: %s" (error-message-string err))))))
 
 (defun lean4-mcp-stop ()
   "Stop the MCP server."
@@ -706,6 +717,9 @@ earlier registration."
   (unless (executable-find "claude")
     (user-error "Claude Code (`claude') is not on PATH"))
   (lean4-mcp-start)
+  (unless (and (process-live-p lean4-mcp--process)
+               (eql (process-contact lean4-mcp--process :service) lean4-mcp-port))
+    (user-error "Port %d is taken, perhaps by another Emacs" lean4-mcp-port))
   (call-process "claude" nil nil nil "mcp" "remove" "--scope" "user" "lean4")
   (with-temp-buffer
     (unless (eql 0 (call-process "claude" nil t nil "mcp" "add" "--scope" "user"

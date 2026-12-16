@@ -2275,5 +2275,174 @@ end
       (lean4-sticky-mode -1))
     (should-not header-line-format)))
 
+;;;; Claude
+
+(defmacro lean4-claude-test--with (script &rest body)
+  "Run BODY in a Lean buffer with the shell SCRIPT standing in for Claude.
+It gets its input on stdin; LOG is a file it can write to, $LOG there.
+CHAT-TEXT returns the text of the chat."
+  (declare (indent 1) (debug (form body)))
+  `(lean4-mcp-test--with-file "theorem a : 1 = 1 := by\n  sorry\n\nopen Nat\n"
+     (let* ((log (expand-file-name "log" dir))
+            (lean4-claude-program (expand-file-name "claude" dir))
+            (process-environment
+             (append (list (concat "LOG=" log) (concat "FILE=" file)
+                           (concat "XDG_STATE_HOME=" dir))
+                     process-environment))
+            (lean4-mcp--process nil)
+            (lean4-mcp--last-buffer buf)
+            chat)
+       (with-temp-file lean4-claude-program
+         (insert "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$LOG.args\"\n"
+                 "say () { printf '%s\\n' \"$1\"; }\n"
+                 "text () { say '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"'\"$1\"'\"}]}}'; }\n"
+                 "done_ () { say '{\"type\":\"result\",\"is_error\":false}'; }\n"
+                 ,script))
+       (set-file-modes lean4-claude-program #o700)
+       (unwind-protect
+           (cl-flet ((chat-text ()
+                       (with-current-buffer chat
+                         (buffer-substring-no-properties (point-min) (point-max))))
+                     (wait (test)
+                       (with-timeout (10 (ert-fail "Timed out"))
+                         (while (not (funcall test)) (accept-process-output nil 0.02))))
+                     (file-text (f) (if (file-exists-p f)
+                                        (with-temp-buffer (insert-file-contents f) (buffer-string))
+                                      "")))
+             (ignore #'chat-text #'wait #'file-text)
+             (setq chat (lean4-claude--buffer))
+             ,@body)
+         (when (buffer-live-p chat) (kill-buffer chat))
+         (lean4-mcp-stop)))))
+
+(defconst lean4-claude-test--echo
+  "while read -r line; do printf '%s\\n' \"$line\" >> \"$LOG\"
+case $line in *'\"type\":\"user\"'*) text 'It is **true**.'; done_;; esac; done\n"
+  "A Claude that logs what it is sent and answers each request.")
+
+(ert-deftest lean4-test-claude-requests ()
+  "The place at point reaches Claude, which may edit only when asked to."
+  (lean4-claude-test--with lean4-claude-test--echo
+    (goto-char (point-min)) (forward-line 1) (forward-char 2)
+    (lean4-claude-explain)
+    (wait (lambda () (string-match-p "It is true\\." (chat-text))))
+    (should (string-match-p "\\`Explain theorem a in plain English\n" (chat-text)))
+    (let ((sent (file-text log)))
+      (should (string-match-p "\"mode\":\"default\"" sent))
+      (should (string-match-p "Cursor: line 2, column 3, in theorem a (lines 1-[23])" sent))
+      (should (string-match-p "Don't edit any file" sent)))
+    (delete-file log)
+    (wait (lambda () (not (buffer-local-value 'lean4-claude--busy chat))))
+    ;; Unsaved edits are saved first, as Claude reads the file.
+    (goto-char (point-max)) (insert "-- x\n") (goto-char (point-min))
+    (lean4-claude-prove)
+    (should-not (buffer-modified-p))
+    (wait (lambda () (string-match-p "\"type\":\"user\"" (file-text log))))
+    (should (string-match-p "\"mode\":\"acceptEdits\"" (file-text log)))
+    ;; The token is not visible to other users.
+    (let ((args (file-text (concat log ".args"))))
+      (should (string-match-p "LEAN4_MCP_TOKEN" args))
+      (should-not (string-search (lean4-mcp--token) args))
+      (should (string-search (lean4-mcp-url) args)))))
+
+(ert-deftest lean4-test-claude-needs-a-declaration ()
+  (lean4-claude-test--with lean4-claude-test--echo
+    (goto-char (point-max)) (forward-line -1)
+    (should-error (lean4-claude-simplify) :type 'user-error)
+    (should (equal (chat-text) ""))))
+
+(ert-deftest lean4-test-claude-queue-and-stop ()
+  "Requests made while Claude is busy wait their turn; stopping drops them."
+  (lean4-claude-test--with
+      "while read -r line; do printf '%s\\n' \"$line\" >> \"$LOG\"
+case $line in *first*) while [ ! -e \"$LOG.go\" ]; do sleep 0.02; done; text one; done_;;
+*interrupt*) done_;; *second*) text two; done_;; esac; done\n"
+    (lean4-claude-ask "first 100%")
+    (lean4-claude-explain)
+    (lean4-claude-ask "second")
+    (should (equal (chat-text) "first 100%\n"))
+    (with-current-buffer chat (setcdr lean4-claude--queue nil)) ; leave the explanation
+    (with-current-buffer chat (setf (nth 1 (car lean4-claude--queue)) "second"))
+    (with-temp-file (concat log ".go"))
+    (wait (lambda () (string-match-p "two" (chat-text))))
+    (should (equal (chat-text) "first 100%\n\none\n\nExplain theorem a in plain English\n\ntwo\n"))
+    (wait (lambda () (not (buffer-local-value 'lean4-claude--busy chat))))
+    (lean4-claude-ask "long")
+    (lean4-claude-ask "never")
+    (lean4-claude-stop)
+    (wait (lambda () (not (buffer-local-value 'lean4-claude--busy chat))))
+    (should (string-suffix-p "long\n\nStopped.\n" (chat-text)))
+    (should-not (string-match-p "never" (file-text log)))))
+
+(ert-deftest lean4-test-claude-edits-arrive-and-undo ()
+  "Claude's edit of the file shows at once, and undo takes it back."
+  (lean4-claude-test--with
+      "while read -r line; do case $line in *'\"type\":\"user\"'*)
+printf 'theorem a : 1 = 1 := by\\n  rfl\\n\\nopen Nat\\n' > \"$FILE\"
+say '{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\"}]}}'
+text done; done_;; esac; done\n"
+    (let ((before (buffer-string)))
+      (buffer-enable-undo)
+      (goto-char (point-min))
+      (lean4-claude-prove)
+      (wait (lambda () (string-match-p "^  rfl$" (buffer-string))))
+      (should-not (buffer-modified-p))
+      (undo-boundary)
+      (primitive-undo 1 (if (car buffer-undo-list) buffer-undo-list (cdr buffer-undo-list)))
+      (should (equal (buffer-string) before)))))
+
+(ert-deftest lean4-test-claude-ending ()
+  "If Claude Code fails to run, the chat says why; it can be started again."
+  (lean4-claude-test--with "echo 'Not logged in' ; exit 1\n"
+    ;; In batch mode, file notifications keep sentinels from running.
+    (cl-letf (((symbol-function 'lean4-mcp--setup-buffer) #'ignore))
+      (ignore-errors (lean4-claude-explain)))
+    (wait (lambda () (string-match-p "has ended" (chat-text))))
+    (should (string-match-p "Not logged in" (chat-text)))
+    (with-current-buffer chat (should-not lean4-claude--busy))))
+
+(ert-deftest lean4-test-claude-streaming ()
+  "Streamed text is replaced by the formatted text, not repeated."
+  (with-temp-buffer
+    (lean4-claude-mode)
+    (cl-flet ((delta (s) (lean4-claude--handle
+                          `(:type "stream_event"
+                            :event (:delta (:type "text_delta" :text ,s))))))
+      (delta "So `x") (delta "` is **big**")
+      (should (equal (buffer-string) "So `x` is **big**"))
+      (lean4-claude--handle
+       '(:type "assistant" :message (:content [(:type "text" :text "So `x` is **big**")])))
+      (should (equal (buffer-string) "So x is big\n"))
+      (dotimes (_ 2)
+        (lean4-claude--handle
+         '(:type "assistant" :message
+           (:content [(:type "tool_use" :name "mcp__lean4__goal" :input (:line 3))]))))
+      (should (equal (buffer-string) "So x is big\n\n· goal line 3\n· goal line 3\n")))))
+
+(ert-deftest lean4-test-claude-format ()
+  (let ((text (lean4-claude--format
+               "# Idea\nUse **two** `a ** b ** c` steps:\n```lean\ntheorem x : 𝓧 := by\n  simp\n```\nthen `y`.\n```\nz")))
+    (should (equal (substring-no-properties text)
+                   "Idea\nUse two a ** b ** c steps:\n  theorem x : 𝓧 := by\n    simp\nthen y.\n  z"))
+    (should (eq (get-text-property 0 'face text) 'bold))
+    (should (eq (get-text-property (string-search "y." text) 'face text) 'lean4-claude-code))
+    (should (get-text-property (string-search "theorem" text) 'face text))))
+
+(ert-deftest lean4-test-mcp-taken-port ()
+  "With its port taken, by another Emacs say, the MCP server uses another."
+  (let* ((other (make-network-process :name "other" :server t :host "127.0.0.1" :service t
+                                      :family 'ipv4 :noquery t))
+         (lean4-mcp-port (process-contact other :service))
+         (lean4-mcp--process nil)
+         (state (make-temp-file "lean4-state" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" state) process-environment)))
+    (unwind-protect
+        (progn (lean4-mcp-start)
+               (should (process-live-p lean4-mcp--process))
+               (should-not (string-search (number-to-string lean4-mcp-port) (lean4-mcp-url))))
+      (lean4-mcp-stop)
+      (delete-process other)
+      (delete-directory state t))))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here

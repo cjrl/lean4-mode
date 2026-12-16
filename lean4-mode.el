@@ -57,6 +57,7 @@
 (require 'lean4-sticky)
 (require 'lean4-fold)
 (require 'lean4-mcp)
+(require 'lean4-claude)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -299,6 +300,7 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     (define-key map (kbd "C-c C-s") #'lean4-fold-toggle-all)
     (define-key map (kbd "C-c C-w") #'lean4-show-callers)
     (define-key map (kbd "C-c C-a") #'lean4-insert-hints)
+    (define-key map (kbd "C-c C-c") 'lean4-claude-map)
     (define-key map (kbd "RET") #'lean4-newline-and-indent)
     (define-key map (kbd "DEL") #'lean4-delete-backward-indentation)
     map)
@@ -319,7 +321,21 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Fold/unfold declaration" lean4-fold-toggle               t]
     ["Statements only (fold all)" lean4-fold-toggle-all       t]
     ["Who calls this" lean4-show-callers                       t]
-    ["Insert inlay hints on line" lean4-insert-hints           t]))
+    ["Insert inlay hints on line" lean4-insert-hints           t]
+    "---"
+    ("Claude"
+     ["Prove this goal"          lean4-claude-prove            t]
+     ["Explain in plain English" lean4-claude-explain          t]
+     ["Explain this goal"        lean4-claude-explain-goal     t]
+     ["Hint"                     lean4-claude-hint             t]
+     ["Simplify this proof"      lean4-claude-simplify         t]
+     ["Fix the errors here"      lean4-claude-fix              t]
+     ["Write a docstring"        lean4-claude-document         t]
+     ["Ask..."                   lean4-claude-ask              t]
+     "---"
+     ["Show conversation"        lean4-claude-show             t]
+     ["Stop"                     lean4-claude-stop             t]
+     ["New conversation"         lean4-claude-new              t])))
 
 (defvar lean4-idle-hook nil
   "Functions to run after Emacs has idled.

@@ -10,6 +10,10 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- Claude commands (`lean4-claude.el`), under `C-c C-c` and in the menu:
+  prove this goal, explain in plain English, explain the goal, hint,
+  simplify, fix, document, and ask anything. They need Claude Code but no
+  setup; answers go to a chat buffer beside the code.
 - An MCP server for AI assistants (`lean4-mcp.el`, off by default): goals,
   diagnostics, statements and `sorry`s from Emacs's own Lean server.
   `lean4-mcp-setup` registers it with Claude Code. While it runs, edits
