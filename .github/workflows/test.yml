@@ -54,3 +54,69 @@ jobs:
       - name: package-lint (advisory)
         run: make lint
         continue-on-error: true
+
+  xwidget:
+    # The infoview in a real xwidget buffer (WebKitGTK) on a virtual
+    # display.  No prebuilt CI Emacs has xwidgets, so build one (cached).
+    runs-on: ubuntu-24.04
+    name: emacs ${{ matrix.emacs }}, xwidgets
+    strategy:
+      fail-fast: false
+      matrix:
+        emacs: ["31.1"]
+    env:
+      EMACS_PREFIX: /home/runner/emacs-${{ matrix.emacs }}-xwidgets
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install WebKitGTK and Xvfb
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libgnutls28-dev libxpm-dev \
+            libgif-dev libjpeg-dev libpng-dev libtiff-dev libncurses-dev \
+            texinfo xvfb xauth imagemagick
+
+      - name: Cache Emacs
+        id: emacs-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.EMACS_PREFIX }}
+          key: emacs-xwidgets-${{ matrix.emacs }}-${{ runner.os }}-24.04
+
+      - name: Build Emacs ${{ matrix.emacs }} with xwidgets
+        if: steps.emacs-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL https://ftp.gnu.org/gnu/emacs/emacs-${{ matrix.emacs }}.tar.xz | tar xJ
+          cd emacs-${{ matrix.emacs }}
+          ./configure --prefix="$EMACS_PREFIX" --with-xwidgets --with-x-toolkit=gtk3 \
+            --without-native-compilation --without-mailutils
+          make -j"$(nproc)"
+          make install
+
+      - run: echo "$EMACS_PREFIX/bin" >> "$GITHUB_PATH"
+
+      - name: Install Lean (elan)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain stable
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache test dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-xwidgets-${{ matrix.emacs }}-${{ hashFiles('test/install-deps.el') }}
+
+      - run: make deps
+      - run: make xwidget
+        env:
+          DISPLAY: ""
+
+      - name: Screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xwidget-screenshot-${{ matrix.emacs }}
+          path: /tmp/lean4-xwidget-check.png
+          if-no-files-found: ignore

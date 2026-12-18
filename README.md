@@ -254,6 +254,7 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 ```sh
 make test               # unit, integration (real `lake serve`) and infoview (headless Chrome)
 make test-eglot-latest  # the same against the newest Eglot on ELPA
+make xwidget            # the infoview in a real xwidget buffer (Emacs with xwidgets; Xvfb if no display)
 make compile            # byte-compile; warnings are errors
 make bench FILE=/path/to/File.lean   # measure overhead on a real file
 ```

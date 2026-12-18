@@ -10,7 +10,7 @@ SRCS   = $(filter-out lean4-mode-autoloads.el,$(wildcard lean4-*.el))
 UNIT   = test/lean4-mode-test.el
 INTEG  = test/lean4-integration-test.el
 
-.PHONY: all deps compile test test-eglot-latest unit integration infoview bench lint checkdoc clean distclean
+.PHONY: all deps compile test test-eglot-latest unit integration infoview xwidget bench lint checkdoc clean distclean
 
 all: compile test lint
 
@@ -43,6 +43,17 @@ integration: deps clean
 ## The hosted VS Code infoview, in headless Chrome (needs lake, node, Chrome).
 infoview: deps clean
 	$(BATCH) -l test/lean4-infoview-test.el --eval '(ert-run-tests-batch-and-exit "^lean4-ivtest-")'
+
+## The infoview in a real xwidget buffer (WebKitGTK).  Needs an Emacs
+## built with xwidgets; without a $DISPLAY it runs under xvfb-run.  The
+## DMA-BUF renderer needs a GPU, which virtual displays lack.
+XWIDGET_CHECK_REPORT ?= /tmp/lean4-xwidget-check.txt
+export XWIDGET_CHECK_REPORT
+xwidget: deps clean
+	@WEBKIT_DISABLE_DMABUF_RENDERER=1 timeout 900 \
+	  $(if $(DISPLAY),,xvfb-run -a -s "-screen 0 1600x1000x24") \
+	  $(EMACS) -Q -l test/test-init.el -l test/xwidget-check.el; \
+	  status=$$?; cat $(XWIDGET_CHECK_REPORT) 2>/dev/null; exit $$status
 
 test: unit integration infoview
 

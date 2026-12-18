@@ -3,9 +3,10 @@
 ;;; Commentary:
 
 ;; Xwidgets need a graphical frame, so this is not part of the batch test
-;; suites.  Run it with an Emacs built with xwidgets, on a display:
+;; suites.  Run it with an Emacs built with xwidgets, on a display or
+;; under xvfb-run:
 ;;
-;;   emacs -Q -l test/test-init.el -l test/xwidget-check.el
+;;   make xwidget EMACS=/path/to/emacs
 ;;
 ;; It opens the demo project, shows the infoview in an xwidget side
 ;; window, reads the page through WebKit, drives hovers with the keys of
@@ -19,6 +20,9 @@
 (require 'cl-lib)
 (require 'lean4-integration-test)
 (require 'lean4-infoview)
+(unless (featurep 'xwidget-internal)
+  (message "This Emacs is built without xwidgets.")
+  (kill-emacs 2))
 (require 'xwidget)
 
 (defvar xwc-report (or (getenv "XWIDGET_CHECK_REPORT") "/tmp/lean4-xwidget-check.txt"))
@@ -86,10 +90,10 @@
           (with-current-buffer buf
             (xwc-check (format "K is the infoview hover (evil state: %s)"
                                (bound-and-true-p evil-state))
-                       (eq (key-binding (kbd "K")) #'lean4-infoview-hover)
+                       (eq (key-binding (kbd "K")) #'lean4-infoview-show-type)
                        (key-binding (kbd "K")))
             (xwc-check "gd is the infoview's go to definition"
-                       (eq (key-binding (kbd "g d")) #'lean4-infoview-goto-definition)
+                       (eq (key-binding (kbd "g d")) #'lean4-infoview-definition)
                        (key-binding (kbd "g d"))))
           (xwc-check "page connected to Emacs"
                      (xwc-wait #'lean4-infoview--ready-clients 60))
@@ -98,7 +102,7 @@
                                  (let ((text (xwc-js xw "window.leanKeys ? leanKeys.text() : ''")))
                                    (and (stringp text) (string-match-p "hq : q" text))))
                                60))
-          (xwc-js xw "(() => { leanKeys.first(); for (let i = 0; i < 50 && leanKeys.current() !== 'q'; i++) leanKeys.next(); return leanKeys.current() })()")
+          (xwc-js xw "(() => { leanKeys.setMode('term'); leanKeys.first(); for (let i = 0; i < 50 && leanKeys.current() !== 'q'; i++) leanKeys.next(); return leanKeys.current() })()")
           (xwc-press buf "K")
           (xwc-check "K opens a hover"
                      (xwc-wait (lambda () (equal (xwc-js xw "leanKeys.depth()") 1)) 15))
@@ -117,6 +121,39 @@
           (xwc-press buf "q")
           (xwc-check "q closes the hovers"
                      (xwc-wait (lambda () (equal (xwc-js xw "leanKeys.depth()") 0)) 15))
+          ;; The text cursor, the default: move it as in a buffer, then K.
+          (xwc-js xw "leanKeys.setMode('text')")
+          (with-current-buffer buf
+            (lean4-infoview-search "hq")
+            (xwc-wait (lambda () (equal (xwc-js xw "leanKeys.caret()?.lineText") "hq : q")) 10)
+            (lean4-infoview-line-end 1))
+          (xwc-check "the text cursor moves as in a buffer"
+                     (xwc-wait (lambda () (equal (xwc-js xw "leanKeys.caret()?.term") "q")) 10)
+                     (xwc-js xw "JSON.stringify(leanKeys.caret())"))
+          (xwc-press buf "K")
+          (xwc-check "K at the text cursor opens a hover"
+                     (xwc-wait (lambda () (equal (xwc-js xw "leanKeys.depth() === 1 && leanKeys.caret()?.lineText") "q : Prop")) 15))
+          (xwc-js xw "(async () => { while (leanKeys.depth() > 0) await leanKeys.close(); return true })()")
+          ;; Theme and text scale restyle the page without reloading it.
+          (xwc-js xw "window.xwcMarker = 1")
+          (let ((before (xwc-js xw "getComputedStyle(document.body).backgroundColor")))
+            (load-theme 'tango-dark t)
+            (xwc-check "the page follows a theme change"
+                       (xwc-wait (lambda () (not (equal (xwc-js xw "getComputedStyle(document.body).backgroundColor") before))) 10)
+                       before)
+            (disable-theme 'tango-dark)
+            (xwc-check "and back"
+                       (xwc-wait (lambda () (equal (xwc-js xw "getComputedStyle(document.body).backgroundColor") before)) 10)))
+          (let ((before (xwc-js xw "parseFloat(getComputedStyle(document.body).fontSize)")))
+            (with-current-buffer buf (text-scale-increase 2))
+            (xwc-check "text-scale-increase enlarges the page's text"
+                       (xwc-wait (lambda () (let ((now (xwc-js xw "parseFloat(getComputedStyle(document.body).fontSize)")))
+                                              (and (numberp now) (numberp before) (> now before))))
+                                 10)
+                       before)
+            (with-current-buffer buf (text-scale-set 0)))
+          (xwc-check "restyling does not reload the page"
+                     (equal (xwc-js xw "window.xwcMarker") 1))
           (with-current-buffer src
             (lean4-itest--goto "exact h2")
             (lean4-infoview-send-cursor))
@@ -124,7 +161,7 @@
                      (xwc-wait (lambda ()
                                  (string-match-p "h2 : b = c" (or (xwc-js xw "leanKeys.text()") "")))
                                30))
-          (xwc-js xw "(() => { leanKeys.first(); for (let i = 0; i < 80 && leanKeys.current() !== 'Nat'; i++) leanKeys.next(); return leanKeys.current() })()")
+          (xwc-js xw "(() => { leanKeys.setMode('term'); leanKeys.first(); for (let i = 0; i < 80 && leanKeys.current() !== 'Nat'; i++) leanKeys.next(); return leanKeys.current() })()")
           (xwc-press buf "g d")
           (xwc-check "gd opens the definition in Emacs"
                      (xwc-wait (lambda () (get-buffer "Prelude.lean")) 30))))
