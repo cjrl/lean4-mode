@@ -445,10 +445,24 @@ const textKeys = {
     K: () => openHover(),
     Enter: () => openHover(),
     gd() {
-        const term = termAt(layout().chars[current()])
-        if (!term) return false
-        leanKeys.setCurrentTerm(term)
-        return leanKeys.gotoDefinition()
+        const { chars } = layout()
+        const i = current()
+        const term = termAt(chars[i])
+        if (term) {
+            leanKeys.setCurrentTerm(term)
+            return leanKeys.gotoDefinition()
+        }
+        // A hypothesis's name has no definition: Emacs finds where the
+        // proof introduced it.
+        const hyp = chars[i]?.node.parentElement?.closest('.goal-hyp')
+        const inHyp = j => chars[j] && hyp.contains(chars[j].node) && kind(chars[j].ch) !== 0
+        if (!hyp || !inHyp(i)) return false
+        let a = i, b = i
+        while (inHyp(a - 1)) a--
+        while (inHyp(b + 1)) b++
+        const name = chars.slice(a, b + 1).map(c => c.ch).join('')
+        window.leanHost?.notify('__gotoName', name)
+        return name
     },
     Tab() {
         const c = layout().chars[current()]

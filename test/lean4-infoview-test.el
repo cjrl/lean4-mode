@@ -238,6 +238,36 @@ WHAT describes the condition in failure messages."
       (should (looking-at-p "Nat")))
     (kill-buffer "Prelude.lean")))
 
+(ert-deftest lean4-ivtest-goto-hypothesis ()
+  "gd on a hypothesis's name goes to where the proof introduced it."
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-move-to "exact h2")
+    (lean4-ivtest-wait-for "leanKeys.text().includes('h2 : b = c') && leanKeys.caret()")
+    (lean4-infoview-search "h2 :")
+    (lean4-ivtest-wait-for "leanKeys.caret().lineText === 'h2 : b = c'" "the search")
+    (let ((here (point)))
+      (lean4-ivtest-key "g" "d")
+      (lean4-itest--wait-until (lambda () (looking-at-p "h2 : b = c)")) "point at h2's binder")
+      (xref-go-back)
+      (should (= (point) here)))))
+
+(ert-deftest lean4-ivtest-restyle-live ()
+  "A theme change restyles the open page without reloading it."
+  (lean4-ivtest-with-infoview
+    (lean4-ivtest-eval "window.lean4Marker = 1")
+    (let ((orig (symbol-function 'lean4-infoview--style)))
+      (cl-letf (((symbol-function 'lean4-infoview--style)
+                 (lambda () (concat (funcall orig) ":root { --lean4-test: restyled; }\n"))))
+        (run-hook-with-args 'enable-theme-functions 'some-theme)
+        (lean4-ivtest-wait-for
+         "getComputedStyle(document.documentElement).getPropertyValue('--lean4-test').trim() === 'restyled'"
+         "the new style")))
+    (should (equal (lean4-ivtest-eval "window.lean4Marker") 1))
+    (lean4-infoview-refresh-style)
+    (lean4-ivtest-wait-for
+     "getComputedStyle(document.documentElement).getPropertyValue('--lean4-test').trim() === ''"
+     "the style back")))
+
 (ert-deftest lean4-ivtest-copy ()
   (lean4-ivtest-with-infoview
     (lean4-ivtest-move-to "exact h2")

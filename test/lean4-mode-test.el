@@ -1609,6 +1609,86 @@ so responses are delimited by their Content-Length."
       (lean4-infoview-search "a\"b")
       (should (equal code "window.leanKeys && leanKeys.search(\"a\\\"b\", false)")))))
 
+(ert-deftest lean4-test-infoview-keys-like-a-read-only-buffer ()
+  "The infoview zooms, pages and refuses edits as a read-only buffer."
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "+") #'text-scale-increase))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "-") #'text-scale-decrease))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "SPC") #'lean4-infoview-page-down))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "DEL") #'lean4-infoview-page-up))
+  ;; xwidget's own keys that would resize the widget or leave the page.
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "a") #'ignore))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "f") #'ignore))
+  ;; evil's editing keys and evil-collection's tab and URL keys are
+  ;; taken over; none of them is one of the infoview's own keys.
+  (should (member "x" lean4-infoview--read-only-keys))
+  (should (member "J" lean4-infoview--ignored-keys))
+  (dolist (key (append lean4-infoview--read-only-keys lean4-infoview--ignored-keys))
+    (should-not (assoc key lean4-infoview--vim-keys)))
+  (with-temp-buffer
+    (should-error (lean4-infoview-read-only) :type 'buffer-read-only)))
+
+(ert-deftest lean4-test-infoview-text-scale ()
+  "Scaling the infoview's buffer's text scales the page's font."
+  (let ((size (lambda ()
+                (string-match "--vscode-editor-font-size: \\([0-9]+\\)px" (lean4-infoview--style))
+                (string-to-number (match-string 1 (lean4-infoview--style))))))
+    (with-temp-buffer
+      (let ((lean4-infoview--xwidget-buffer (current-buffer))
+            (base (funcall size)))
+        (text-scale-set 2)
+        (should (> (funcall size) base))
+        ;; (A terminal frame, as in batch, can't scale text down.)
+        (text-scale-set 0)
+        (should (= (funcall size) base))))))
+
+(ert-deftest lean4-test-infoview-refresh-style ()
+  "A theme change restyles the pages, once for several changes in a row."
+  (let (codes (lean4-infoview--style-timer nil))
+    (cl-letf (((symbol-function 'lean4-infoview-eval) (lambda (c) (push c codes)))
+              ((symbol-function 'lean4-infoview--style) (lambda () ":root { --x: 1 }")))
+      (lean4-infoview-refresh-style)
+      (should (string-match-p "getElementById('lean4-style')" (car codes)))
+      (should (string-match-p "textContent = \":root { --x: 1 }\"" (car codes)))
+      (should (string-match-p "classList.add(\"vscode-\\(dark\\|light\\)\")" (car codes)))
+      (setq codes nil)
+      (lean4-infoview--schedule-style 'some-theme)
+      (lean4-infoview--schedule-style 'another-theme)
+      (should-not codes)
+      (with-timeout (2 (ert-fail "The style was not refreshed"))
+        (while (not codes) (accept-process-output nil 0.02)))
+      (accept-process-output nil 0.1)
+      (should (= (length codes) 1))))
+  (should (string-match-p "<style id=\"lean4-style\">" (lean4-infoview--page))))
+
+(ert-deftest lean4-test-infoview-goto-name ()
+  "gd on a hypothesis goes to where it was introduced, and back with xref."
+  (let ((buf (generate-new-buffer "Goto.lean")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "theorem t1 (hq : q) : q := by\n  exact hq\n\n"
+                  "example (a b c : Nat) (h : a = b) (h2 : b = c) : a = c := by\n"
+                  "  rw [h]\n  intro hx\n  exact h2\n")
+          (set-window-buffer (selected-window) buf)
+          (search-backward "exact h2")
+          (let ((lean4-infoview--last-buffer buf)
+                (here (point)))
+            (lean4-infoview-goto-name "h2")
+            (should (looking-at-p "h2 : b = c"))
+            (xref-go-back)
+            (should (= (point) here))
+            (lean4-infoview-goto-name "h")
+            (should (looking-at-p "h : a = b"))
+            (goto-char here)
+            (lean4-infoview-goto-name "hx")
+            (should (looking-at-p "hx\n"))
+            ;; Not from another declaration, nor inaccessible names.
+            (goto-char here)
+            (lean4-infoview-goto-name "hq")
+            (should (= (point) here))
+            (lean4-infoview-goto-name "h✝")
+            (should (= (point) here))))
+      (kill-buffer buf))))
+
 (ert-deftest lean4-test-infoview-yank-reads-a-motion ()
   "y copies the selection, or reads a motion as Vim's operator does."
   (with-temp-buffer

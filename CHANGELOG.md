@@ -15,6 +15,11 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   with evil's keys (Emacs's without evil); `K` shows the type of the term
   under it. `C-c C-t` (or `lean4-infoview-cursor`) switches back to
   jumping between terms.
+- The infoview follows your Emacs theme when it changes and scales its
+  text with `C-x C-+`/`C-x C--` (or `+`/`-`). `gd` on a hypothesis goes to
+  where the proof introduced it, and `C-o` (evil) or `M-,` comes back.
+  Editing keys say the infoview is read-only, and evil-collection's web
+  page keys, which would open other URLs or close it, do nothing.
 - Claude commands (`lean4-claude.el`), under `C-c C-c` and in the menu:
   prove this goal, explain in plain English, explain the goal, hint,
   simplify, fix, document, and ask anything. They need Claude Code but no

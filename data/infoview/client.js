@@ -21,6 +21,9 @@ function post(message) {
     })
 }
 
+// For the keyboard layer: tell Emacs something, expecting no reply.
+window.leanHost = { notify: (method, ...args) => post({ method, args }) }
+
 function call(method, ...args) {
     const id = nextId++
     return new Promise((resolve, reject) => {

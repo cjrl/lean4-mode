@@ -62,6 +62,8 @@
 (defvar lean4-markers--raw)
 (defvar lean4-markers--version)
 (defvar xwidget-webkit-last-session-buffer)
+(defvar text-scale-mode-step)
+(defvar text-scale-mode-amount)
 
 (defgroup lean4-infoview nil
   "The Lean infoview, as in VS Code, hosted by Emacs."
@@ -472,6 +474,15 @@ A connection can carry several requests, possibly arriving together."
                (mapcar (lambda (c) (/ c 256)) (color-values color)))
       fallback)))
 
+(defun lean4-infoview--text-scale ()
+  "Return how much the infoview's buffer is scaled by `text-scale-adjust'."
+  (if-let* ((buf (lean4-infoview-xwidget-buffer)))
+      (with-current-buffer buf
+        (if (bound-and-true-p text-scale-mode)
+            (expt text-scale-mode-step text-scale-mode-amount)
+          1))
+    1))
+
 (defun lean4-infoview--style ()
   "Return CSS that maps the infoview's VS Code theme variables to Emacs faces."
   (let* ((dark (eq (frame-parameter nil 'background-mode) 'dark))
@@ -491,7 +502,8 @@ A connection can carry several requests, possibly arriving together."
          (removed (lean4-infoview--color 'diff-refine-removed :background "#ff000033"))
          (family (or (ignore-errors (face-attribute 'default :family nil t)) "monospace"))
          (height (ignore-errors (face-attribute 'default :height nil t)))
-         (px (if (integerp height) (max 10 (round (* height 0.1333))) 14))
+         (px (round (* (if (integerp height) (max 10 (* height 0.1333)) 14)
+                       (lean4-infoview--text-scale))))
          (vars
           `(("foreground" . ,fg) ("editor-foreground" . ,fg) ("editor-background" . ,bg)
             ("panel-background" . ,bg) ("sideBar-background" . ,bg)
@@ -554,12 +566,37 @@ That is \"INTERVAL DELAY BLINKS\", or \"off\"."
       (format "%s %s %d" blink-cursor-interval blink-cursor-delay blink-cursor-blinks)
     "off"))
 
+(defun lean4-infoview--theme-class ()
+  "Return the infoview's VS Code theme class: dark or light, as Emacs's frame."
+  (if (eq (frame-parameter nil 'background-mode) 'dark) "vscode-dark" "vscode-light"))
+
+(defun lean4-infoview-refresh-style ()
+  "Restyle the open infoviews from Emacs's faces.
+This happens by itself when the theme changes or the infoview's text
+is scaled; call it after changing a face by other means."
+  (interactive)
+  (lean4-infoview-eval
+   (format "(() => { const s = document.getElementById('lean4-style'); if (s) s.textContent = %s;
+ document.body.classList.remove('vscode-dark', 'vscode-light'); document.body.classList.add(%s) })()"
+           (lean4-infoview--json-encode (lean4-infoview--style))
+           (lean4-infoview--json-encode (lean4-infoview--theme-class)))))
+
+(defvar lean4-infoview--style-timer nil)
+
+(defun lean4-infoview--schedule-style (&rest _)
+  "Restyle the infoviews soon: once, however many themes were just switched."
+  (unless (timerp lean4-infoview--style-timer)
+    (setq lean4-infoview--style-timer
+          (run-with-timer 0.05 nil (lambda ()
+                                     (setq lean4-infoview--style-timer nil)
+                                     (lean4-infoview-refresh-style))))))
+
 (defun lean4-infoview--page ()
   "Return the HTML of the infoview page."
   (concat "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\">\n"
           "<title>Lean Infoview</title>\n"
           "<link rel=\"stylesheet\" href=\"/dist/index.css\">\n"
-          "<style>\n" (lean4-infoview--style) "</style>\n"
+          "<style id=\"lean4-style\">\n" (lean4-infoview--style) "</style>\n"
           ;; Report page errors to Emacs (WebKit in an xwidget has no
           ;; console we could look at).  Classic script: runs first.
           "<script>\n"
@@ -571,8 +608,7 @@ That is \"INTERVAL DELAY BLINKS\", or \"off\"."
           "  window.addEventListener('unhandledrejection', e => report('rejection',"
           " e.reason && (e.reason.stack || e.reason.message) || e.reason)); })();\n"
           "</script>\n"
-          "</head>\n<body class=\"" (if (eq (frame-parameter nil 'background-mode) 'dark)
-                                        "vscode-dark" "vscode-light")
+          "</head>\n<body class=\"" (lean4-infoview--theme-class)
           "\" data-cursor=\"" (symbol-name lean4-infoview-cursor)
           "\" data-blink=\"" (lean4-infoview--blink) "\">\n<div id=\"react_root\"></div>\n"
           "<script type=\"module\" src=\"/host/client.js\"></script>\n"
@@ -627,6 +663,7 @@ ERR is a jsonrpc error plist or a Lisp error condition."
         (pcase method
           ("__ready" (lean4-infoview--initialize-client id))
           ("__evalResult" nil)
+          ("__gotoName" (lean4-infoview-goto-name (nth 0 args)))
           ("__pageError"
            (message "lean4-infoview page %s: %s" (nth 0 args)
                     (truncate-string-to-width (nth 1 args) 500)))
@@ -792,6 +829,52 @@ Lean buffer the infoview follows."
     (when-let* ((win (get-buffer-window buf t)))
       (select-window win))))
 
+(declare-function evil-set-jump "evil-jumps")
+
+(defun lean4-infoview--push-jump ()
+  "Remember point before a jump, for \\[xref-go-back] and evil's \\`C-o'."
+  (xref-push-marker-stack)
+  (when (bound-and-true-p evil-local-mode)
+    (evil-set-jump)))
+
+(defconst lean4-infoview--declaration-regexp
+  (concat "^\\(?:@\\[[^]]*\\][ \t]*\\)?"
+          "\\(?:\\(?:private\\|protected\\|noncomputable\\|partial\\|unsafe"
+          "\\|nonrec\\|scoped\\|local\\)[ \t]+\\)*"
+          "\\(?:theorem\\|lemma\\|def\\|instance\\|example\\|abbrev\\|structure"
+          "\\|class\\|inductive\\|opaque\\|axiom\\)\\_>")
+  "Matches the line that starts a declaration.")
+
+(defun lean4-infoview-goto-name (name)
+  "Go to where the hypothesis NAME was introduced, in the Lean buffer.
+That is its first mention in the declaration around the infoview's
+position."
+  (let* ((buf lean4-infoview--last-buffer)
+         (window (and (buffer-live-p buf) (get-buffer-window buf t))))
+    (cond
+     ((not window) (message "No Lean window to go to"))
+     ((string-search "\u271d" name)
+      (message "%s is inaccessible: it has no name in the source" name))
+     (t
+      (select-window window)
+      (let* ((here (point))
+             (start (save-excursion
+                      (end-of-line)
+                      (if (re-search-backward lean4-infoview--declaration-regexp nil t)
+                          (point) (point-min))))
+             (found (save-excursion
+                      (goto-char start)
+                      (let ((case-fold-search nil))
+                        (and (re-search-forward
+                              (concat "\\_<" (regexp-quote name) "\\_>") (max here (line-end-position)) t)
+                             (match-beginning 0))))))
+        (if (not found)
+            (message "Can't find where %s was introduced" name)
+          (lean4-infoview--push-jump)
+          (goto-char found)))
+      (when (display-graphic-p)
+        (ignore-errors (select-frame-set-input-focus (window-frame window))))))))
+
 (defun lean4-infoview--show-document (show)
   "Show the document and selection described by SHOW (ShowDocumentParams)."
   (let* ((path (eglot-uri-to-path (plist-get show :uri)))
@@ -802,7 +885,7 @@ Lean buffer the infoview follows."
     (lean4-adopt-file path (ignore-errors
                              (lean4-infoview--server-for (plist-get show :uri))))
     (select-window window)
-    (xref-push-marker-stack)
+    (lean4-infoview--push-jump)
     (find-file path)
     (when selection
       (goto-char (lean4-infoview--position-point (plist-get selection :start))))
@@ -943,7 +1026,9 @@ position; without this the infoview would wait for the next command."
     (add-hook 'eglot-connect-hook #'lean4-infoview--server-connected)
     (add-hook 'eglot-managed-mode-hook #'lean4-infoview--buffer-managed)
     (advice-add 'eglot-handle-notification :before #'lean4-infoview--notification-advice)
-    (advice-add 'jsonrpc-notify :before #'lean4-infoview--client-notification-advice))
+    (advice-add 'jsonrpc-notify :before #'lean4-infoview--client-notification-advice)
+    (add-hook 'enable-theme-functions #'lean4-infoview--schedule-style)
+    (add-hook 'disable-theme-functions #'lean4-infoview--schedule-style))
   (when (derived-mode-p 'lean4-mode)
     (setq lean4-infoview--last-buffer (current-buffer)))
   (lean4-infoview-url))
@@ -975,6 +1060,8 @@ position; without this the infoview would wait for the next command."
   (remove-hook 'post-command-hook #'lean4-infoview--post-command)
   (remove-hook 'eglot-connect-hook #'lean4-infoview--server-connected)
   (remove-hook 'eglot-managed-mode-hook #'lean4-infoview--buffer-managed)
+  (remove-hook 'enable-theme-functions #'lean4-infoview--schedule-style)
+  (remove-hook 'disable-theme-functions #'lean4-infoview--schedule-style)
   (advice-remove 'eglot-handle-notification #'lean4-infoview--notification-advice)
   (advice-remove 'jsonrpc-notify #'lean4-infoview--client-notification-advice))
 
@@ -1246,8 +1333,25 @@ QUERY ignores case unless it has upper case letters."
     ("n" . lean4-infoview-search-next) ("N" . lean4-infoview-search-previous)
     ("P" . lean4-infoview-toggle-pin) ("A" . lean4-infoview-toggle-all-messages)
     ("c" . lean4-infoview-copy-to-comment)
-    ("C-c C-t" . lean4-infoview-toggle-cursor))
+    ("C-c C-t" . lean4-infoview-toggle-cursor)
+    ("+" . text-scale-increase) ("=" . text-scale-increase)
+    ("-" . text-scale-decrease))
   "Vim's keys in the infoview, for evil and for the buffer itself.")
+
+(defconst lean4-infoview--read-only-keys
+  '("x" "X" "i" "I" "a" "o" "O" "s" "S" "p" "d" "D" "r" "R" "u" "C")
+  "Evil's editing keys, which would edit the xwidget buffer's placeholder.
+In the infoview they say it is read-only, as in any read-only buffer.")
+
+(defconst lean4-infoview--ignored-keys
+  '("t" "T" "J" "f" "F" "g u" "g t" "<" ">" "C-o")
+  "Keys that evil-collection binds in xwidget buffers to open tabs or URLs.
+In the infoview they would replace it with another page.")
+
+(defun lean4-infoview-read-only ()
+  "Say that the infoview can't be edited."
+  (interactive)
+  (signal 'buffer-read-only (list (current-buffer))))
 
 (defconst lean4-infoview--emacs-keys
   '(("C-n" . lean4-infoview-down) ("C-p" . lean4-infoview-up)
@@ -1259,7 +1363,11 @@ QUERY ignores case unless it has upper case letters."
     ("C-l" . lean4-infoview-recenter)
     ("C-s" . lean4-infoview-search) ("C-r" . lean4-infoview-search-backward)
     ("C-SPC" . lean4-infoview-visual) ("M-w" . lean4-infoview-copy-dwim)
-    ("C-g" . lean4-infoview-escape))
+    ("C-g" . lean4-infoview-escape)
+    ("SPC" . lean4-infoview-page-down) ("S-SPC" . lean4-infoview-page-up)
+    ("DEL" . lean4-infoview-page-up)
+    ;; xwidget's: adjust the widget's size, go forward in its history.
+    ("a" . ignore) ("f" . ignore))
   "Emacs's keys in the infoview, without evil.")
 
 (defvar lean4-infoview-keys-mode-map
@@ -1292,15 +1400,22 @@ focused."
   (if lean4-infoview-keys-mode
       (progn
         (add-hook 'window-selection-change-functions #'lean4-infoview--focus)
-        (add-function :after after-focus-change-function #'lean4-infoview--focus))
+        (add-function :after after-focus-change-function #'lean4-infoview--focus)
+        (add-hook 'text-scale-mode-hook #'lean4-infoview--schedule-style nil t))
     (remove-hook 'window-selection-change-functions #'lean4-infoview--focus)
-    (remove-function after-focus-change-function #'lean4-infoview--focus)))
+    (remove-function after-focus-change-function #'lean4-infoview--focus)
+    (remove-hook 'text-scale-mode-hook #'lean4-infoview--schedule-style t)))
 
 (with-eval-after-load 'evil
   ;; Take precedence over evil's (and evil-collection's xwidget) keys.
   (dolist (state '(normal motion visual))
     (pcase-dolist (`(,key . ,command) lean4-infoview--vim-keys)
-      (evil-define-minor-mode-key state 'lean4-infoview-keys-mode (kbd key) command))))
+      (evil-define-minor-mode-key state 'lean4-infoview-keys-mode (kbd key) command)))
+  (dolist (state '(normal motion))
+    (dolist (key lean4-infoview--read-only-keys)
+      (evil-define-minor-mode-key state 'lean4-infoview-keys-mode (kbd key) #'lean4-infoview-read-only))
+    (dolist (key lean4-infoview--ignored-keys)
+      (evil-define-minor-mode-key state 'lean4-infoview-keys-mode (kbd key) #'ignore))))
 
 ;;;; Commands that act on the infoview
 

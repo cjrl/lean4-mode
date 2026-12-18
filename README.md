@@ -56,15 +56,23 @@ and `K` shows its type.
 | `yy` `yw` `y$` `yiw` `yt` | copy a line, word, …, the term at the cursor   |
 | `K`, `RET`                | show the type; the cursor moves into the hover |
 | `q`, `ESC`                | stop selecting, or close the innermost hover   |
-| `gd`                      | go to definition (opens it in Emacs)           |
+| `gd`                      | go to definition; on a hypothesis, to where it was introduced (back with `C-o` or `M-,`) |
 | `za`, `TAB`               | fold / unfold a section                        |
 | `P`, `A`, `c`             | pin, all messages, copy goals to comment       |
+| `+` `-`, `C-x C-+`        | bigger and smaller text, as in a buffer        |
 | `C-c C-t`                 | switch to jumping from term to term and back   |
 
 Without evil, `C-n` `C-p` `C-f` `C-b` `M-f` `M-b` `C-a` `C-e` `M-<` `M->`
 `C-v` `M-v` `C-l` `C-s` `C-r`, `C-SPC` and `M-w` do what they do in a buffer.
 Copies go to the kill ring. The cursor is hollow when the infoview's window
 isn't selected, and a click puts it where you click.
+
+The infoview takes its colors and font from your Emacs theme and follows
+it when you change themes; `M-x lean4-infoview-refresh-style` catches up
+after other face changes. Evil's window keys (`C-w`), `:` and your leader
+key work as elsewhere. Editing keys (`x`, `i`, `p`, …) say the buffer is
+read-only, and the keys evil-collection gives web pages (new tabs, other
+URLs, history) do nothing, so the infoview can't be lost by accident.
 
 With `lean4-infoview-cursor` set to `term` (or after `C-c C-t`), `j`/`k`
 jump between terms instead, `l`/`h` go into and out of them, `w`/`b` go
