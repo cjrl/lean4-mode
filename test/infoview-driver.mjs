@@ -5,11 +5,12 @@
 // line on stdout:
 //   {"cmd":"eval","code":"..."}                -> {"ok":true,"value":...}
 //   {"cmd":"waitFor","code":"...","timeout":ms} -> waits until CODE is truthy
+//   {"cmd":"screenshot","file":"..."}          -> saves a PNG of the page
 //   {"cmd":"quit"}
 // Browser console messages and exceptions go to stderr.
 
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -99,6 +100,10 @@ for await (const line of createInterface({ input: process.stdin })) {
             while (!(value = await evaluate(command.code).catch(() => undefined)) && Date.now() < deadline)
                 await sleep(100)
             reply(value ? { ok: true, value } : { ok: false, error: 'timeout', code: command.code })
+        } else if (command.cmd === 'screenshot') {
+            const shot = await cdp('Page.captureScreenshot', { format: 'png' })
+            writeFileSync(command.file, Buffer.from(shot.result.data, 'base64'))
+            reply({ ok: true })
         } else {
             reply({ ok: false, error: `unknown command ${command.cmd}` })
         }

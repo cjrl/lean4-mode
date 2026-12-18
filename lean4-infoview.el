@@ -106,6 +106,15 @@ or to nil to skip the check."
     (let ((text (apply #'format format-string args)))
       (message "lean4-infoview: %s" (truncate-string-to-width text 300)))))
 
+(defcustom lean4-infoview-cursor 'text
+  "How you move around the infoview from the keyboard.
+`text': a cursor moves over the text by character, word and line, as in
+any buffer, with search and selection; K or RET shows the type of the
+term under it.  `term': the cursor jumps from term to term.
+`lean4-infoview-toggle-cursor' switches between them."
+  :type '(choice (const :tag "Text cursor, as in a buffer" text)
+                 (const :tag "Jump between terms" term)))
+
 (defcustom lean4-infoview-cursor-delay 0.05
   "Seconds of idle time before the infoview follows point."
   :type 'number)
@@ -473,6 +482,7 @@ A connection can carry several requests, possibly arriving together."
          (link (lean4-infoview--color 'link :foreground (if dark "#3794ff" "#006ab1")))
          (err (lean4-infoview--color 'error :foreground "#f14c4c"))
          (border (lean4-infoview--color 'shadow :foreground (if dark "#454545" "#c8c8c8")))
+         (cursor (lean4-infoview--color 'cursor :background fg))
          (added (lean4-infoview--color 'diff-refine-added :background "#9bb95533"))
          (removed (lean4-infoview--color 'diff-refine-removed :background "#ff000033"))
          (family (or (ignore-errors (face-attribute 'default :family nil t)) "monospace"))
@@ -513,8 +523,12 @@ A connection can carry several requests, possibly arriving together."
             ("font-size" . ,(format "%dpx" px)) ("editor-font-size" . ,(format "%dpx" px))
             ("font-weight" . "normal") ("editor-font-weight" . "normal")
             ("editor-line-height" . ,(format "%dpx" (round (* px 1.4)))))))
+    (push (cons "lean4-cursor" cursor) vars)
     (concat ":root {\n"
-            (mapconcat (lambda (v) (format "  --vscode-%s: %s;" (car v) (cdr v))) vars "\n")
+            (mapconcat (lambda (v)
+                         (format (if (string-prefix-p "lean4-" (car v)) "  --%s: %s;" "  --vscode-%s: %s;")
+                                 (car v) (cdr v)))
+                       vars "\n")
             "\n}\nbody { background: var(--vscode-editor-background); "
             "color: var(--vscode-foreground); font-family: var(--vscode-font-family); "
             "font-size: var(--vscode-font-size); margin: 0; padding: 0 8px; }\n")))
@@ -538,9 +552,10 @@ A connection can carry several requests, possibly arriving together."
           "</script>\n"
           "</head>\n<body class=\"" (if (eq (frame-parameter nil 'background-mode) 'dark)
                                         "vscode-dark" "vscode-light")
-          "\">\n<div id=\"react_root\"></div>\n"
+          "\" data-cursor=\"" (symbol-name lean4-infoview-cursor) "\">\n<div id=\"react_root\"></div>\n"
           "<script type=\"module\" src=\"/host/client.js\"></script>\n"
           "<script type=\"module\" src=\"/host/keys.js\"></script>\n"
+          "<script type=\"module\" src=\"/host/caret.js\"></script>\n"
           "</body>\n</html>\n"))
 
 ;;;; The editor API
@@ -1063,36 +1078,198 @@ It calls the keyboard-layer METHOD with ARGS."
 (lean4-infoview--define-key-command lean4-infoview-toggle-fold "toggleFold"
   "Fold or unfold the section around the current term.")
 
+(defvar-local lean4-infoview--selecting nil
+  "Non-nil while text is selected in the infoview (after v or V).")
+
+(defun lean4-infoview--key (name &optional count)
+  "Do what the key NAME (a Vim key, such as \"j\" or \"yiw\") does in the page.
+COUNT repeats it."
+  (lean4-infoview--keys "key" name (or count 1)))
+
+(defmacro lean4-infoview--define-keys (&rest specs)
+  "Define a command for each (COMMAND NAME DOC) in SPECS.
+COMMAND does what the key NAME does in the infoview, with a count."
+  `(progn
+     ,@(mapcar (pcase-lambda (`(,command ,name ,doc))
+                 `(defun ,command (count)
+                    ,(concat doc "\nWith COUNT, do it that many times.")
+                    (interactive "p")
+                    (lean4-infoview--key ,name count)))
+               specs)))
+
+(lean4-infoview--define-keys
+ (lean4-infoview-down "j" "Move down a line in the infoview (or to the next term).")
+ (lean4-infoview-up "k" "Move up a line in the infoview (or to the previous term).")
+ (lean4-infoview-left "h" "Move left a character in the infoview (or out of a term).")
+ (lean4-infoview-right "l" "Move right a character in the infoview (or into a term).")
+ (lean4-infoview-word-forward "w" "Move to the next word in the infoview.")
+ (lean4-infoview-word-end "e" "Move to the end of the word in the infoview.")
+ (lean4-infoview-word-backward "b" "Move to the previous word in the infoview.")
+ (lean4-infoview-line-start "0" "Move to the start of the line in the infoview.")
+ (lean4-infoview-line-text-start "^" "Move to the line's first non-blank in the infoview.")
+ (lean4-infoview-line-end "$" "Move to the end of the line in the infoview.")
+ (lean4-infoview-beginning "gg" "Move to the start of the infoview.")
+ (lean4-infoview-end "G" "Move to the end of the infoview.")
+ (lean4-infoview-window-top "H" "Move to the top of the window in the infoview.")
+ (lean4-infoview-window-middle "M" "Move to the middle of the window in the infoview.")
+ (lean4-infoview-window-bottom "L" "Move to the bottom of the window in the infoview.")
+ (lean4-infoview-half-page-down "C-d" "Move down half a window in the infoview.")
+ (lean4-infoview-half-page-up "C-u" "Move up half a window in the infoview.")
+ (lean4-infoview-page-down "C-f" "Move down a window in the infoview.")
+ (lean4-infoview-page-up "C-b" "Move up a window in the infoview.")
+ (lean4-infoview-recenter "zz" "Scroll the infoview to put the cursor in the middle.")
+ (lean4-infoview-scroll-cursor-top "zt" "Scroll the infoview to put the cursor at the top.")
+ (lean4-infoview-scroll-cursor-bottom "zb" "Scroll the infoview to put the cursor at the bottom.")
+ (lean4-infoview-show-type "K" "Show the type of the term at the infoview's cursor.")
+ (lean4-infoview-fold "za" "Fold or unfold the section at the infoview's cursor.")
+ (lean4-infoview-definition "gd" "Go to the definition of the term at the infoview's cursor."))
+
+(defun lean4-infoview-visual (&optional linewise)
+  "Start or stop selecting text in the infoview; by lines if LINEWISE."
+  (interactive)
+  (setq lean4-infoview--selecting (not lean4-infoview--selecting))
+  (lean4-infoview--key (if linewise "V" "v")))
+
+(defun lean4-infoview-visual-line ()
+  "Start or stop selecting lines in the infoview."
+  (interactive)
+  (lean4-infoview-visual t))
+
+(defun lean4-infoview-escape ()
+  "Stop selecting, or else close the innermost hover."
+  (interactive)
+  (setq lean4-infoview--selecting nil)
+  (lean4-infoview--key "Escape"))
+
+(defun lean4-infoview-yank (count)
+  "Copy the selection, or the text a motion read next covers, to the kill ring.
+y copies a line, w e b 0 $ j k as far as they move, i w the word and t
+the term at the cursor.  COUNT repeats the motion."
+  (interactive "p")
+  (if lean4-infoview--selecting
+      (progn (setq lean4-infoview--selecting nil)
+             (lean4-infoview--key "y"))
+    (let* ((key (read-key "y-"))
+           (name (pcase key
+                   (?i (and (eq (read-key "yi-") ?w) "yiw"))
+                   ((or ?y ?w ?e ?b ?0 ?$ ?j ?k ?t) (format "y%c" key)))))
+      (if name
+          (lean4-infoview--key name count)
+        (message "Nothing to copy with y%s" (single-key-description key))))))
+
+(defun lean4-infoview-copy-dwim ()
+  "Copy the selection, or else the term at the cursor, to the kill ring."
+  (interactive)
+  (if lean4-infoview--selecting
+      (lean4-infoview-yank 1)
+    (lean4-infoview--key "yt")))
+
+(defvar lean4-infoview--search-history nil)
+
+(defun lean4-infoview-search (query &optional backward)
+  "Move the infoview's cursor to the next match for QUERY; BACKWARD if non-nil.
+QUERY ignores case unless it has upper case letters."
+  (interactive (list (read-string "Search infoview: " nil 'lean4-infoview--search-history)))
+  (lean4-infoview--keys "search" query (if backward t :json-false)))
+
+(defun lean4-infoview-search-backward (query)
+  "Move the infoview's cursor to the previous match for QUERY."
+  (interactive (list (read-string "Search infoview backward: " nil 'lean4-infoview--search-history)))
+  (lean4-infoview-search query t))
+
+(defun lean4-infoview-search-next ()
+  "Repeat the last infoview search."
+  (interactive)
+  (lean4-infoview--keys "searchAgain" :json-false))
+
+(defun lean4-infoview-search-previous ()
+  "Repeat the last infoview search, the other way."
+  (interactive)
+  (lean4-infoview--keys "searchAgain" t))
+
+(defun lean4-infoview-toggle-cursor ()
+  "Switch the infoview between a text cursor and one that jumps between terms."
+  (interactive)
+  (setq lean4-infoview-cursor (if (eq lean4-infoview-cursor 'text) 'term 'text))
+  (lean4-infoview--keys "setMode" (symbol-name lean4-infoview-cursor))
+  (message "Infoview cursor: %s" (if (eq lean4-infoview-cursor 'text)
+                                    "text, as in a buffer"
+                                  "jumps between terms")))
+
+(defconst lean4-infoview--vim-keys
+  '(("j" . lean4-infoview-down) ("k" . lean4-infoview-up)
+    ("h" . lean4-infoview-left) ("l" . lean4-infoview-right)
+    ("<down>" . lean4-infoview-down) ("<up>" . lean4-infoview-up)
+    ("<left>" . lean4-infoview-left) ("<right>" . lean4-infoview-right)
+    ("w" . lean4-infoview-word-forward) ("e" . lean4-infoview-word-end)
+    ("b" . lean4-infoview-word-backward)
+    ("0" . lean4-infoview-line-start) ("^" . lean4-infoview-line-text-start)
+    ("$" . lean4-infoview-line-end)
+    ("g g" . lean4-infoview-beginning) ("G" . lean4-infoview-end)
+    ("H" . lean4-infoview-window-top) ("M" . lean4-infoview-window-middle)
+    ("L" . lean4-infoview-window-bottom)
+    ("C-d" . lean4-infoview-half-page-down) ("C-u" . lean4-infoview-half-page-up)
+    ("C-f" . lean4-infoview-page-down) ("C-b" . lean4-infoview-page-up)
+    ("z z" . lean4-infoview-recenter) ("z t" . lean4-infoview-scroll-cursor-top)
+    ("z b" . lean4-infoview-scroll-cursor-bottom) ("z a" . lean4-infoview-fold)
+    ("TAB" . lean4-infoview-fold)
+    ("K" . lean4-infoview-show-type) ("RET" . lean4-infoview-show-type)
+    ("q" . lean4-infoview-escape) ("<escape>" . lean4-infoview-escape)
+    ("g d" . lean4-infoview-definition)
+    ("v" . lean4-infoview-visual) ("V" . lean4-infoview-visual-line)
+    ("y" . lean4-infoview-yank)
+    ("/" . lean4-infoview-search) ("?" . lean4-infoview-search-backward)
+    ("n" . lean4-infoview-search-next) ("N" . lean4-infoview-search-previous)
+    ("P" . lean4-infoview-toggle-pin) ("A" . lean4-infoview-toggle-all-messages)
+    ("c" . lean4-infoview-copy-to-comment)
+    ("C-c C-t" . lean4-infoview-toggle-cursor))
+  "Vim's keys in the infoview, for evil and for the buffer itself.")
+
+(defconst lean4-infoview--emacs-keys
+  '(("C-n" . lean4-infoview-down) ("C-p" . lean4-infoview-up)
+    ("C-f" . lean4-infoview-right) ("C-b" . lean4-infoview-left)
+    ("M-f" . lean4-infoview-word-forward) ("M-b" . lean4-infoview-word-backward)
+    ("C-a" . lean4-infoview-line-start) ("C-e" . lean4-infoview-line-end)
+    ("M-<" . lean4-infoview-beginning) ("M->" . lean4-infoview-end)
+    ("C-v" . lean4-infoview-page-down) ("M-v" . lean4-infoview-page-up)
+    ("C-l" . lean4-infoview-recenter)
+    ("C-s" . lean4-infoview-search) ("C-r" . lean4-infoview-search-backward)
+    ("C-SPC" . lean4-infoview-visual) ("M-w" . lean4-infoview-copy-dwim)
+    ("C-g" . lean4-infoview-escape))
+  "Emacs's keys in the infoview, without evil.")
+
 (defvar lean4-infoview-keys-mode-map
   (let ((map (make-sparse-keymap)))
-    (dolist (b '(("j" . lean4-infoview-next) ("k" . lean4-infoview-prev)
-                 ("l" . lean4-infoview-child) ("h" . lean4-infoview-parent)
-                 ("w" . lean4-infoview-next-sibling) ("b" . lean4-infoview-prev-sibling)
-                 ("g g" . lean4-infoview-first) ("G" . lean4-infoview-last)
-                 ("K" . lean4-infoview-hover) ("RET" . lean4-infoview-hover)
-                 ("q" . lean4-infoview-close-hover) ("<escape>" . lean4-infoview-close-hover)
-                 ("g d" . lean4-infoview-goto-definition) ("y" . lean4-infoview-copy)
-                 ("z a" . lean4-infoview-toggle-fold) ("TAB" . lean4-infoview-toggle-fold)
-                 ("P" . lean4-infoview-toggle-pin) ("A" . lean4-infoview-toggle-all-messages)
-                 ("c" . lean4-infoview-copy-to-comment)))
-      (define-key map (kbd (car b)) (cdr b)))
+    (pcase-dolist (`(,key . ,command) (append lean4-infoview--vim-keys
+                                             lean4-infoview--emacs-keys))
+      (define-key map (kbd key) command))
     map)
-  "Keys for moving around the infoview and opening hovers.")
+  "Keys for moving around the infoview, as in a buffer.
+Vim's, and Emacs's where they don't clash with them.")
 
 (declare-function evil-define-minor-mode-key "evil-core")
 
+(defun lean4-infoview--focus (&rest _)
+  "Show the infoview's cursor hollow when its window is not selected."
+  (when-let* ((buf lean4-infoview--xwidget-buffer)
+              ((buffer-live-p buf)))
+    (lean4-infoview-eval
+     (format "document.body.dataset.emacsFocus = '1'; window.leanKeys?.setFocused?.(%s)"
+             (if (eq (window-buffer (selected-window)) buf) "true" "false")))))
+
 (define-minor-mode lean4-infoview-keys-mode
-  "Vim-style keys for the infoview in an xwidget buffer.
-\{lean4-infoview-keys-mode-map}"
-  :keymap lean4-infoview-keys-mode-map)
+  "Move around the infoview in an xwidget buffer as in any other buffer.
+\\{lean4-infoview-keys-mode-map}"
+  :keymap lean4-infoview-keys-mode-map
+  (if lean4-infoview-keys-mode
+      (add-hook 'window-selection-change-functions #'lean4-infoview--focus)
+    (remove-hook 'window-selection-change-functions #'lean4-infoview--focus)))
 
 (with-eval-after-load 'evil
   ;; Take precedence over evil's (and evil-collection's xwidget) keys.
-  (dolist (state '(normal motion))
-    (map-keymap (lambda (key command)
-                  (evil-define-minor-mode-key state 'lean4-infoview-keys-mode
-                    (vector key) command))
-                lean4-infoview-keys-mode-map)))
+  (dolist (state '(normal motion visual))
+    (pcase-dolist (`(,key . ,command) lean4-infoview--vim-keys)
+      (evil-define-minor-mode-key state 'lean4-infoview-keys-mode (kbd key) command))))
 
 ;;;; Commands that act on the infoview
 

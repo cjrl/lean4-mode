@@ -1593,12 +1593,57 @@ so responses are delimited by their Content-Length."
                      "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==")))))
 
 (ert-deftest lean4-test-infoview-xwidget-keymap ()
-  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "K") #'lean4-infoview-hover))
-  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "g d") #'lean4-infoview-goto-definition))
+  "The infoview's keys reach the page as Vim key names, with counts."
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "K") #'lean4-infoview-show-type))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "g d") #'lean4-infoview-definition))
+  ;; Emacs's keys too, where they don't clash with Vim's.
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "C-n") #'lean4-infoview-down))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "M-w") #'lean4-infoview-copy-dwim))
+  (should (eq (keymap-lookup lean4-infoview-keys-mode-map "C-f") #'lean4-infoview-right)) ; evil: page down
   (let (code)
     (cl-letf (((symbol-function 'lean4-infoview-eval) (lambda (c) (setq code c))))
       (lean4-infoview-hover)
-      (should (equal code "window.leanKeys && leanKeys.hover()")))))
+      (should (equal code "window.leanKeys && leanKeys.hover()"))
+      (lean4-infoview-down 3)
+      (should (equal code "window.leanKeys && leanKeys.key(\"j\", 3)"))
+      (lean4-infoview-search "a\"b")
+      (should (equal code "window.leanKeys && leanKeys.search(\"a\\\"b\", false)")))))
+
+(ert-deftest lean4-test-infoview-yank-reads-a-motion ()
+  "y copies the selection, or reads a motion as Vim's operator does."
+  (with-temp-buffer
+    (let (codes)
+      (cl-letf (((symbol-function 'lean4-infoview-eval) (lambda (c) (push c codes))))
+        (cl-letf (((symbol-function 'read-key)
+                   (let ((keys (list ?i ?w ?y ?$ ?x)))
+                     (lambda (&rest _) (pop keys)))))
+          (lean4-infoview-yank 1)
+          (lean4-infoview-yank 2)
+          (lean4-infoview-yank 1)
+          (should (equal (nreverse codes)
+                         '("window.leanKeys && leanKeys.key(\"yiw\", 1)"
+                           "window.leanKeys && leanKeys.key(\"yy\", 2)"
+                           "window.leanKeys && leanKeys.key(\"y$\", 1)")))
+          (setq codes nil)
+          (lean4-infoview-yank 1)
+          (should-not codes))
+        ;; While selecting, y copies the selection and stops selecting.
+        (lean4-infoview-visual)
+        (should lean4-infoview--selecting)
+        (lean4-infoview-yank 1)
+        (should-not lean4-infoview--selecting)
+        (should (equal (car codes) "window.leanKeys && leanKeys.key(\"y\", 1)"))))))
+
+(ert-deftest lean4-test-infoview-toggle-cursor ()
+  (let ((lean4-infoview-cursor 'text) code)
+    (should (string-match-p "data-cursor=\"text\"" (lean4-infoview--page)))
+    (should (string-match-p "/host/caret.js" (lean4-infoview--page)))
+    (should (string-match-p "--lean4-cursor: #" (lean4-infoview--style)))
+    (cl-letf (((symbol-function 'lean4-infoview-eval) (lambda (c) (setq code c))))
+      (lean4-infoview-toggle-cursor)
+      (should (eq lean4-infoview-cursor 'term))
+      (should (equal code "window.leanKeys && leanKeys.setMode(\"term\")"))
+      (should (string-match-p "data-cursor=\"term\"" (lean4-infoview--page))))))
 
 ;;;; Region indentation (evil's = operator)
 

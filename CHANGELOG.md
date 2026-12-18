@@ -10,6 +10,11 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- The infoview has a text cursor, so it reads like any other buffer:
+  `hjkl`, words, lines, counts, search, `v`/`V` selection and `y` copies
+  with evil's keys (Emacs's without evil); `K` shows the type of the term
+  under it. `C-c C-t` (or `lean4-infoview-cursor`) switches back to
+  jumping between terms.
 - Claude commands (`lean4-claude.el`), under `C-c C-c` and in the menu:
   prove this goal, explain in plain English, explain the goal, hint,
   simplify, fix, document, and ask anything. They need Claude Code but no

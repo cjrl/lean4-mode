@@ -40,21 +40,35 @@ your default browser if neither is installed. The package is downloaded
 from npm on first use (this needs `tar`, not Node.js), pinned to a version
 and verified against its checksum.
 
-Its keys work in the browser window directly, and in the xwidget buffer as
-Emacs (and evil) bindings:
+You move around it as in any buffer: a block cursor moves over the text,
+with evil's keys (or Emacs's, without evil) in the xwidget buffer and
+Vim's in the browser window. The term under the cursor is highlighted,
+and `K` shows its type.
 
-| Key           | Action                                   |
-|---------------|------------------------------------------|
-| `j` / `k`     | next / previous term                     |
-| `w` / `b`     | next / previous sibling term             |
-| `gg` / `G`    | first / last term                        |
-| `l` / `h`     | into / out of a term                     |
-| `K`, `RET`    | show the type; again inside it to nest   |
-| `q`, `ESC`    | close the innermost hover                |
-| `gd`          | go to definition (opens it in Emacs)     |
-| `y`           | copy the term                            |
-| `za`, `TAB`   | fold / unfold a section                  |
-| `P`, `A`, `c` | pin, all messages, copy goals to comment |
+| Key                       | Action                                         |
+|---------------------------|------------------------------------------------|
+| `h` `j` `k` `l`           | character and line (counts work: `3j`)         |
+| `w` `e` `b`, `0` `^` `$`  | words, start and end of the line               |
+| `gg` `G`, `H` `M` `L`     | first and last line, top, middle, bottom       |
+| `C-d` `C-u` `C-f` `C-b`   | half and whole windows; `zz` `zt` `zb` scroll  |
+| `/` `?`, `n` `N`          | search, ignoring case unless you type capitals |
+| `v` `V`, then `y`         | select characters or lines and copy them       |
+| `yy` `yw` `y$` `yiw` `yt` | copy a line, word, …, the term at the cursor   |
+| `K`, `RET`                | show the type; the cursor moves into the hover |
+| `q`, `ESC`                | stop selecting, or close the innermost hover   |
+| `gd`                      | go to definition (opens it in Emacs)           |
+| `za`, `TAB`               | fold / unfold a section                        |
+| `P`, `A`, `c`             | pin, all messages, copy goals to comment       |
+| `C-c C-t`                 | switch to jumping from term to term and back   |
+
+Without evil, `C-n` `C-p` `C-f` `C-b` `M-f` `M-b` `C-a` `C-e` `M-<` `M->`
+`C-v` `M-v` `C-l` `C-s` `C-r`, `C-SPC` and `M-w` do what they do in a buffer.
+Copies go to the kill ring. The cursor is hollow when the infoview's window
+isn't selected, and a click puts it where you click.
+
+With `lean4-infoview-cursor` set to `term` (or after `C-c C-t`), `j`/`k`
+jump between terms instead, `l`/`h` go into and out of them, `w`/`b` go
+to sibling terms and `y` copies the term.
 
 Emacs 30 refuses to build xwidgets against WebKitGTK 2.42 and later. The fix
 from Emacs master ([`4e855f90d1`](https://github.com/emacs-mirror/emacs/commit/4e855f90d1))
@@ -293,6 +307,7 @@ Use `M-x customize-group RET lean4`. The ones you are most likely to change:
 |----------------------------------|--------------------|---------------------------------------------|
 | `lean4-server-arguments`         | `nil`              | flags for the server, e.g. `("-M" "16384")` |
 | `lean4-infoview-display`         | `auto`             | `xwidget`, `browser` or `none`              |
+| `lean4-infoview-cursor`          | `text`             | `term` to jump between terms in the infoview |
 | `lean4-server-has-widgets`       | `t`                | `nil` for plain-text traces in Flymake      |
 | `lean4-standalone-server-command`| `("lean" "--server")` | server outside projects; `nil` for none  |
 | `lean4-semantic-highlighting`    | `t`                | colours from the server's token classes     |

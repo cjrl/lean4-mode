@@ -120,6 +120,7 @@ WHAT describes the condition in failure messages."
        (setq lean4-infoview--last-buffer lean4-ivtest--buffer)
        ;; Leave the page without hovers from an earlier test.
        (lean4-ivtest-eval "(async () => { while (leanKeys.depth() > 0) await leanKeys.close(); return true })()")
+       (lean4-ivtest-eval "leanKeys.setMode('text')")
        ,@body)))
 
 (defun lean4-ivtest-move-to (string)
@@ -128,9 +129,9 @@ WHAT describes the condition in failure messages."
   (lean4-infoview-send-cursor))
 
 (defun lean4-ivtest-select (text)
-  "Put the keyboard cursor on the outermost term reading TEXT."
+  "Put the keyboard cursor on the outermost term reading TEXT, in term mode."
   (should (lean4-ivtest-eval
-           (format "(() => { leanKeys.first(); for (let i = 0; i < 200; i++) {
+           (format "(() => { leanKeys.setMode('term'); leanKeys.first(); for (let i = 0; i < 200; i++) {
                        if (leanKeys.current() === %s) return true; leanKeys.next() }
                      return false })()"
                    (json-serialize text)))))
@@ -246,6 +247,102 @@ WHAT describes the condition in failure messages."
       (lean4-ivtest-key "y")
       (lean4-itest--wait-until (lambda () (car kill-ring)) "the copy")
       (should (equal (car kill-ring) "b = c")))))
+
+;;;; The text cursor
+
+(defun lean4-ivtest-caret ()
+  "Return the text cursor's position: (CHARACTER LINE-TEXT COLUMN)."
+  (let ((c (lean4-ivtest-eval "leanKeys.caret()")))
+    (list (plist-get c :ch) (plist-get c :lineText) (plist-get c :column))))
+
+(defmacro lean4-ivtest-with-goals (&rest body)
+  "Run BODY with the goals at `exact hq' in the infoview, the cursor at the top."
+  (declare (indent 0) (debug (body)))
+  `(lean4-ivtest-with-infoview
+     (lean4-ivtest-move-to "exact hq")
+     (lean4-ivtest-wait-for "leanKeys.text().includes('hq : q') && leanKeys.caret()")
+     (lean4-ivtest-key "g" "g")
+     ,@body))
+
+(ert-deftest lean4-ivtest-text-cursor-moves-like-a-buffer ()
+  "In the page, Vim's motions move a cursor over lines, words and characters."
+  (lean4-ivtest-with-goals
+    (should (equal (lean4-ivtest-caret) '("D" "Demo.lean:3:4" 0)))
+    (lean4-ivtest-key "3" "j")
+    (should (equal (cadr (lean4-ivtest-caret)) "case left"))
+    (lean4-ivtest-key "w")
+    (should (equal (lean4-ivtest-caret) '("l" "case left" 5)))
+    (lean4-ivtest-key "w")
+    (should (equal (lean4-ivtest-caret) '("p" "p q : Prop" 0)))
+    (lean4-ivtest-key "$")
+    (should (equal (lean4-ivtest-caret) '("p" "p q : Prop" 9)))
+    (lean4-ivtest-key "b" "b")
+    (should (equal (lean4-ivtest-caret) '(":" "p q : Prop" 4)))
+    (lean4-ivtest-key "0" "l" "l")
+    (should (equal (lean4-ivtest-caret) '("q" "p q : Prop" 2)))
+    ;; j and k keep to the column, as in a buffer.
+    (lean4-ivtest-key "j" "j")
+    (should (equal (lean4-ivtest-caret) '(" " "hq : q" 2)))
+    (lean4-ivtest-key "k")
+    (should (equal (cadr (lean4-ivtest-caret)) "hp : p"))
+    (lean4-ivtest-key "G")
+    (should-not (equal (cadr (lean4-ivtest-caret)) "hp : p"))
+    (lean4-ivtest-key "g" "g")
+    (should (equal (lean4-ivtest-caret) '("D" "Demo.lean:3:4" 0)))
+    ;; The cursor is drawn over its character.
+    (should (equal (lean4-ivtest-eval "document.getElementById('lean4-caret').textContent") "D"))))
+
+(ert-deftest lean4-ivtest-text-cursor-search-and-copy ()
+  (lean4-ivtest-with-goals
+    (lean4-infoview-search "hq")
+    (lean4-ivtest-wait-for "leanKeys.caret().lineText === 'hq : q'" "the search")
+    (let ((kill-ring nil))
+      (lean4-ivtest-key "y" "y")
+      (lean4-itest--wait-until (lambda () (car kill-ring)) "yy")
+      (should (equal (car kill-ring) "hq : q"))
+      ;; A selection, made with v and motions.
+      (lean4-ivtest-key "v" "e" "e" "y")
+      (lean4-itest--wait-until (lambda () (cadr kill-ring)) "v e e y")
+      (should (equal (car kill-ring) "hq :"))
+      (should-not (lean4-ivtest-eval "leanKeys.selecting()"))
+      ;; Search is smart about case, wraps, and n repeats it.
+      (lean4-infoview-search "PROP")
+      (should (equal (cadr (lean4-ivtest-caret)) "hq : q"))
+      (lean4-infoview-search "prop")
+      (lean4-ivtest-wait-for "leanKeys.caret().lineText === 'p q : Prop'" "a case-insensitive search")
+      (lean4-infoview-search-next)
+      (should (equal (cadr (lean4-ivtest-caret)) "p q : Prop")))))
+
+(ert-deftest lean4-ivtest-text-cursor-hover ()
+  "K shows the type of the term under the cursor, which then moves in the hover."
+  (lean4-ivtest-with-goals
+    (lean4-infoview-search "hq")
+    (lean4-ivtest-key "$")
+    (should (equal (lean4-ivtest-eval "leanKeys.caret().term") "q"))
+    (lean4-ivtest-key "K")
+    (lean4-ivtest-wait-for "leanKeys.depth() === 1 && leanKeys.caret()?.lineText === 'q : Prop'"
+                           "the cursor in the hover")
+    (lean4-ivtest-key "w" "w")
+    (should (equal (car (lean4-ivtest-caret)) "P"))
+    (lean4-ivtest-key "Escape")
+    (lean4-ivtest-wait-for "leanKeys.depth() === 0" "the hover to close")
+    (should (equal (lean4-ivtest-caret) '("q" "hq : q" 5)))))
+
+(ert-deftest lean4-ivtest-text-cursor-from-emacs ()
+  "The commands the xwidget buffer binds move the cursor; the toggle switches modes."
+  (lean4-ivtest-with-goals
+    (lean4-infoview-down 4)
+    (lean4-infoview-line-end 1)
+    (lean4-ivtest-wait-for "leanKeys.caret().lineText === 'p q : Prop' && leanKeys.caret().column === 9"
+                           "C-n and C-e from Emacs")
+    (unwind-protect
+        (progn
+          (lean4-infoview-toggle-cursor)
+          (lean4-ivtest-wait-for "leanKeys.mode() === 'term'" "term mode")
+          (should (lean4-ivtest-eval "document.getElementById('lean4-caret').hidden"))
+          (lean4-infoview-down 1)
+          (lean4-ivtest-wait-for "leanKeys.current() !== undefined" "a term selected"))
+      (setq lean4-infoview-cursor 'text))))
 
 (ert-deftest lean4-ivtest-try-this-inserts-into-the-buffer ()
   (lean4-ivtest-with-infoview

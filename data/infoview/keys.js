@@ -20,7 +20,7 @@ const HOVERABLE = '[data-has-tooltip-on-hover]'
 const CURSOR_CLASS = 'lean4-kbd-cursor'
 
 const style = document.createElement('style')
-style.textContent = `.${CURSOR_CLASS} {
+style.textContent = `body:not([data-cursor="text"]) .${CURSOR_CLASS} {
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 1px;
   border-radius: 2px;
@@ -190,6 +190,10 @@ const leanKeys = {
         details.open = !details.open
         return details.open
     },
+    // Make EL the current term (caret.js hovers the term under its cursor).
+    setCurrentTerm(el) {
+        return setCurrent(el)
+    },
     action(kind) {
         void window.leanInfoviewApi?.requestedAction({ kind })
         return kind
@@ -206,45 +210,49 @@ const leanKeys = {
 }
 window.leanKeys = leanKeys
 
-// In-page key bindings (used when the page itself has keyboard focus).
-let prefix = null
-let prefixTime = 0
-const bindings = {
-    j: () => leanKeys.next(), k: () => leanKeys.prev(),
-    l: () => leanKeys.child(), h: () => leanKeys.parent(),
-    w: () => leanKeys.nextSibling(), b: () => leanKeys.prevSibling(),
-    G: () => leanKeys.last(), K: () => leanKeys.hover(), Enter: () => leanKeys.hover(),
-    Escape: () => leanKeys.close(), q: () => leanKeys.close(),
-    y: () => leanKeys.copy(), Tab: () => leanKeys.toggleFold(),
-    P: () => leanKeys.action('togglePin'), A: () => leanKeys.action('toggleAllMessages'),
-    E: () => leanKeys.action('toggleExpectedType'), c: () => leanKeys.action('copyToComment'),
-    'g g': () => leanKeys.first(), 'g d': () => leanKeys.gotoDefinition(),
-    'z a': () => leanKeys.toggleFold(),
-}
+// In-page key bindings, for a browser window; in an xwidget buffer Emacs
+// reads the keys and calls `leanKeys.key' (see caret.js).
+let pending = ''        // a prefix typed so far: g, z, y, yi
+let count = ''
+const prefixes = new Set(['g', 'z', 'y', 'yi'])
+const ctrl = new Set(['d', 'u', 'f', 'b'])
 
 document.addEventListener('keydown', e => {
     const t = e.target
-    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.metaKey || e.altKey) return
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable) return
-    const now = Date.now()
-    if (prefix && now - prefixTime < 1000) {
-        const action = bindings[`${prefix} ${e.key}`]
-        prefix = null
-        if (action) {
-            e.preventDefault()
-            void action()
-            return
-        }
+    if (!leanKeys.key) return
+    let key = e.key
+    if (e.ctrlKey) {
+        if (!ctrl.has(key)) return
+        key = 'C-' + key
     }
-    if (e.key === 'g' || e.key === 'z') {
-        prefix = e.key
-        prefixTime = now
-        e.preventDefault()
+    if (['Shift', 'Control', 'Alt', 'Meta'].includes(key)) return
+    e.preventDefault()
+    if (/^[0-9]$/.test(key) && !pending && (count || key !== '0')) {
+        count += key
         return
     }
-    const action = bindings[e.key]
-    if (action) {
-        e.preventDefault()
-        void action()
+    const n = parseInt(count || '1', 10)
+    if (key === '/' || key === '?') {
+        count = ''
+        const query = window.prompt(key === '/' ? 'Search forward:' : 'Search backward:')
+        if (query) void leanKeys.search(query, key === '?')
+        return
     }
+    if (key === 'n' || key === 'N') {
+        count = ''
+        void leanKeys.searchAgain(key === 'N')
+        return
+    }
+    let name = pending + key
+    // y waits for a motion, unless text is selected.
+    const waits = prefixes.has(name) && !(name === 'y' && (leanKeys.mode() === 'term' || leanKeys.selecting()))
+    if (waits) {
+        pending = name
+        return
+    }
+    pending = ''
+    count = ''
+    void leanKeys.key(name, n)
 }, true)
