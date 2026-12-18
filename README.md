@@ -6,7 +6,7 @@
 
 **The batteries-included Lean 4 mode for Emacs.** Everything you'd switch
 to VS Code for (the real infoview, widgets, hovers, sticky statements,
-fast completion), plus AI help, in the editor you already live in.
+fast completion), in the editor you already live in.
 Install one package and open a `.lean` file.
 
 ![A tour: the ProofWidgets Rubik's cube in the infoview; hovers with types and docs in the code and in the goal; the statement pinned while scrolling its proof; completion from Lean's server](doc/images/tour.gif)
@@ -34,7 +34,6 @@ Install one package and open a `.lean` file.
 | **Statements only** | Fold every proof away and read a file as its list of results. |
 | **Unicode input** | `\alpha` → `α` as you type, with VS Code's abbreviations, and it works with evil. |
 | **Semantic colours** | Hypotheses, constants and tactics (including your own syntax) coloured by what they are; `sorry` and `#exit` flagged. |
-| **Claude, built in** | Prove, explain, hint, simplify or fix with one key, no setup. Other AI assistants can query Lean through MCP. |
 | **Fast** | About a tenth of the overhead of earlier Eglot-based versions on big Mathlib files, and edits reach Lean sooner. |
 
 ## The infoview
@@ -136,58 +135,6 @@ when you type a character that can't continue them. `\<>`, `\norm`,
 with evil, key-chord and any completion UI, and in the minibuffer and
 Isearch too.
 
-## Claude
-
-With [Claude Code](https://claude.com/claude-code) installed, put the cursor
-on a goal, a proof or a statement and press:
-
-| Key         | Claude will                                            |
-|-------------|--------------------------------------------------------|
-| `C-c C-c p` | prove the goal, or fill in the `sorry`                 |
-| `C-c C-c e` | explain it in plain English                            |
-| `C-c C-c g` | explain what's left to prove                           |
-| `C-c C-c h` | give a hint without giving the proof away              |
-| `C-c C-c s` | simplify the proof                                     |
-| `C-c C-c x` | fix the errors                                         |
-| `C-c C-c d` | write a docstring                                      |
-| `C-c C-c a` | do what you ask                                        |
-
-There is nothing to set up. Claude works against Emacs's own Lean server,
-its edits appear in the buffer as they're made, and undo takes them back.
-Answers go to a chat beside the code (`RET` there asks a follow-up). The
-explain and hint commands don't edit. Your code is sent to Anthropic, as with any
-use of Claude Code.
-
-Other AI assistants can ask Emacs what Lean sees through MCP: set
-`lean4-mcp` to `t` and run `M-x lean4-mcp-setup` once. They get the goal at
-your cursor, diagnostics, a file's statements and its `sorry`s, from the
-Lean server Emacs already runs, unsaved edits included.
-
-<details>
-<summary>More on Claude and MCP</summary>
-
-`C-c C-c k` stops Claude, `C-c C-c n` starts a new chat and `C-c C-c c`
-goes to it. Requests made while Claude is busy wait their turn. Claude can
-read, search and edit files but has no shell. `lean4-claude-arguments` adds
-command-line options, such as a model, and `lean4-claude-request` makes
-commands of your own:
-
-```elisp
-(defun my-lean-generalize ()
-  (interactive)
-  (lean4-claude-request "Generalize %s" "Suggest how to generalize this theorem."))
-```
-
-The MCP tools are `goal`, `diagnostics`, `statements` and `sorries`. They
-only read; while the server runs, Lean buffers pick up edits the assistant
-makes on disk as small changes, so Lean rechecks from the edit on. Buffers
-with unsaved edits are left alone. The server listens on this machine only
-(`lean4-mcp-port`) and needs a token, kept in
-`~/.local/state/lean4-mode/mcp-token`. Other MCP clients can use
-`http://127.0.0.1:8737/mcp` with the header `Authorization: Bearer TOKEN`.
-
-</details>
-
 ## And also
 
 - **Speed.** While a 1500-line Mathlib file elaborates, Emacs spends about
@@ -238,7 +185,6 @@ Then open a `.lean` file. Lean starts by itself (`lake serve` in a project).
 | Key       | Command                                        |
 |-----------|------------------------------------------------|
 | `C-c C-i` | toggle the goal buffer                         |
-| `C-c C-c` | Claude (see above)                             |
 | `C-c C-s` | statements only, or everything                 |
 | `C-c C-f` | fold or unfold the declaration at point        |
 | `C-c C-w` | who calls this                                 |
@@ -262,8 +208,6 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-sticky`                   | `t`                | breadcrumbs and the pinned statement        |
 | `lean4-semantic-highlighting`    | `t`                | colours from Lean                           |
 | `lean4-abbrev-user-abbreviations`| `nil`              | your own `\` abbreviations                  |
-| `lean4-claude-arguments`         | `nil`              | more options for Claude Code                |
-| `lean4-mcp`                      | `nil`              | `t` to let AI assistants query Lean         |
 | `lean4-stale-imports-action`     | `notify`           | `restart` to rebuild stale imports by itself |
 | `lean4-info-plain`               | `t`                | `nil` for interactive goals in `C-c C-i`    |
 | `lean4-indent-offset`            | `2`                | indentation step                            |

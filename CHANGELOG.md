@@ -22,15 +22,6 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   page keys, which would open other URLs or close it, do nothing.
   The xwidget buffer no longer shows "WebKit: Lean Infoview" as a
   header line.
-- Claude commands (`lean4-claude.el`), under `C-c C-c` and in the menu:
-  prove this goal, explain in plain English, explain the goal, hint,
-  simplify, fix, document, and ask anything. They need Claude Code but no
-  setup; answers go to a chat buffer beside the code.
-- An MCP server for AI assistants (`lean4-mcp.el`, off by default): goals,
-  diagnostics, statements and `sorry`s from Emacs's own Lean server.
-  `lean4-mcp-setup` registers it with Claude Code. While it runs, edits
-  made on disk reach Lean buffers as small changes instead of reverting
-  them, which makes Lean start the file over.
 - Statements only (`lean4-fold.el`): `C-c C-s` folds every proof and
   definition body, leaving the statements, and `C-c C-f` folds the
   declaration at point. Folds show how many lines they hide and flag a
