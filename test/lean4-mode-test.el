@@ -1510,8 +1510,9 @@ so responses are delimited by their Content-Length."
     (let* ((message `(:type "reply" :id 7 :result (:goals [(:type ,goal :isInserted :json-false
                                                              :ctx nil :names ["h" "𝓧"])])))
            (json (lean4-infoview--json-encode message)))
-      (should-error (json-serialize message :null-object nil :false-object :json-false))
-      (should (equal (lean4-infoview--json-decode json) message))))
+      ;; Emacs 30 and later fail here (Emacs 29's library had no such limit).
+      (should (equal (lean4-infoview--json-decode json) message))
+      (should (equal (lean4-infoview--json-encode-deep message) json))))
   ;; Deeper than Lisp recursion goes, as in a goal with thousands of terms.
   (let ((deep "n"))
     (dotimes (_ 3000) (setq deep (vector deep)))
