@@ -206,8 +206,78 @@ session ids).")
 ;;;; JSON
 
 (defun lean4-infoview--json-encode (object)
-  "Encode OBJECT (plists, hash tables, vectors) as a JSON string."
-  (json-serialize object :null-object nil :false-object :json-false))
+  "Encode OBJECT (plists, hash tables, vectors) as a JSON string.
+Interactive goals nest deeply: each application in a term adds a few
+levels, so `n + n + ... + n' with a dozen terms is already too deep for
+`json-serialize' (it stops at 50 levels).  Such objects are encoded by
+`lean4-infoview--json-encode-deep' instead."
+  (condition-case nil
+      (json-serialize object :null-object nil :false-object :json-false)
+    (error (lean4-infoview--json-encode-deep object))))
+
+(defun lean4-infoview--json-encode-deep (object)
+  "Encode OBJECT as JSON however deeply it nests, as `json-serialize' would.
+Objects and arrays are written here, with a stack of their own rather
+than by recursion, which would only go a few hundred levels deeper;
+everything else is written by `json-serialize'.  Like it, return UTF-8
+bytes (Emacs 31 may return text instead)."
+  (let ((todo (list object))          ; values, and strings to emit as they are
+        (out nil))
+    (cl-flet ((scalar (x)
+                ;; Inside an array: Emacs 29 serializes only those.
+                (let ((json (json-serialize (vector x) :null-object nil
+                                            :false-object :json-false)))
+                  (substring (if (multibyte-string-p json) json
+                               (decode-coding-string json 'utf-8))
+                             1 -1)))
+              (members (pairs)
+                ;; What to do for the object with PAIRS ((KEY . VALUE) ...).
+                (let ((items nil) (first t))
+                  (dolist (p pairs)
+                    (let ((k (car p)))
+                      (push (propertize (concat (if first "" ",")
+                                                (lean4-infoview--json-encode-deep
+                                                 (cond ((keywordp k) (substring (symbol-name k) 1))
+                                                       ((symbolp k) (symbol-name k))
+                                                       (t k)))
+                                                ":")
+                                        'lean4-json t)
+                            items)
+                      (push (cdr p) items)
+                      (setq first nil)))
+                  (append (list (propertize "{" 'lean4-json t))
+                          (nreverse items)
+                          (list (propertize "}" 'lean4-json t))))))
+      (while todo
+        (let ((x (pop todo)))
+          (cond
+           ((and (stringp x) (get-text-property 0 'lean4-json x))
+            (push (substring-no-properties x) out))
+           ((vectorp x)
+            (let ((items nil) (first t))
+              (seq-doseq (e x)
+                (unless first (push (propertize "," 'lean4-json t) items))
+                (push e items)
+                (setq first nil))
+              (setq todo (append (list (propertize "[" 'lean4-json t))
+                                 (nreverse items)
+                                 (list (propertize "]" 'lean4-json t))
+                                 todo))))
+           ((hash-table-p x)
+            (let (pairs)
+              (maphash (lambda (k v) (push (cons k v) pairs)) x)
+              (setq todo (append (members (nreverse pairs)) todo))))
+           ;; An alist, or else a plist.
+           ((and (consp x) (consp (car x)))
+            (setq todo (append (members x) todo)))
+           ((consp x)
+            (setq todo (append (members (cl-loop for (k v) on x by #'cddr collect (cons k v)))
+                               todo)))
+           (t (push (scalar x) out))))))
+    (let ((json (apply #'concat (nreverse out))))
+      (if (multibyte-string-p (json-serialize ["é"]))
+          json
+        (encode-coding-string json 'utf-8)))))
 
 (defun lean4-infoview--json-decode (string &optional object-type)
   "Decode the JSON STRING with OBJECT-TYPE `plist' (default) or `hash-table'.

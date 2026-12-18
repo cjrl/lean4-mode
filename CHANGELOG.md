@@ -56,6 +56,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ### Fixed
 - Eldoc in Flymake's diagnostics list (`C-c C-l`) signalled
   `wrong-type-argument flymake--diag` instead of showing the full message.
+- The infoview no longer fails on deeply nested goals and messages, such as
+  a sum of a dozen terms: `json-serialize` stops at 50 levels, so deeper
+  replies to the page are now encoded without it.
 - Going to a definition outside any Lean project (the core library in
   the toolchain, say) left that file without a server, so it had no
   goals, hovers or diagnostics and the infoview could not show it. Such

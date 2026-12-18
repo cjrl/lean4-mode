@@ -1499,6 +1499,36 @@ so responses are delimited by their Content-Length."
       (lean4-test-page-call "noSuchMethod")
       (should (equal (plist-get (plist-get (cdr (pop sent)) :error) :code) -32601)))))
 
+;; Each application in a goal adds a few levels of JSON; json-serialize
+;; stops at 50.
+(ert-deftest lean4-test-infoview-deep-messages ()
+  "Messages too deep for `json-serialize' are encoded all the same."
+  (let ((goal "n"))
+    ;; Shaped like the interactive goal of `n + n + ... + n'.
+    (dotimes (_ 40)
+      (setq goal `(:tag [(:info (:p "1")) (:append [(:text "n + ") ,goal])])))
+    (let* ((message `(:type "reply" :id 7 :result (:goals [(:type ,goal :isInserted :json-false
+                                                             :ctx nil :names ["h" "𝓧"])])))
+           (json (lean4-infoview--json-encode message)))
+      ;; Emacs 30 and later fail here (Emacs 29's library had no such limit).
+      (should (equal (lean4-infoview--json-decode json) message))
+      (should (equal (lean4-infoview--json-encode-deep message) json))))
+  ;; Deeper than Lisp recursion goes, as in a goal with thousands of terms.
+  (let ((deep "n"))
+    (dotimes (_ 3000) (setq deep (vector deep)))
+    (should (equal (lean4-infoview--json-encode deep)
+                   (concat (make-string 3000 ?\[) "\"n\"" (make-string 3000 ?\])))))
+  ;; Exactly what `json-serialize' writes, for every kind of value.
+  (let ((table (make-hash-table :test #'equal)))
+    (puthash "k" [] table)
+    (puthash 'sym (make-hash-table) table)
+    (dolist (object `((:a 1 :b -2.5 :c "q\"é\n𝓧" :d t :e :json-false :f nil :g [])
+                      ((a . 1) (b . [1 "two" :json-false]))
+                      ,table
+                      [1 [2 [3]] (:x [])]))
+      (should (equal (lean4-infoview--json-encode-deep object)
+                     (lean4-infoview--json-encode object))))))
+
 (ert-deftest lean4-test-infoview-requests-keep-empty-objects ()
   "`{}' in the page's params must reach the server as {}, not null."
   (lean4-test-with-fake-page
