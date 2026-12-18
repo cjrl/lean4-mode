@@ -20,6 +20,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   where the proof introduced it, and `C-o` (evil) or `M-,` comes back.
   Editing keys say the infoview is read-only, and evil-collection's web
   page keys, which would open other URLs or close it, do nothing.
+  The xwidget buffer no longer shows "WebKit: Lean Infoview" as a
+  header line.
 - Claude commands (`lean4-claude.el`), under `C-c C-c` and in the menu:
   prove this goal, explain in plain English, explain the goal, hint,
   simplify, fix, document, and ask anything. They need Claude Code but no

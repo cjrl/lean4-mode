@@ -1112,6 +1112,9 @@ An infoview buffer that is already open is reused (and reloaded)."
           ;; load; keep our name.
           (setq-local xwidget-webkit-buffer-name-format lean4-infoview-buffer-name)
           (rename-buffer lean4-infoview-buffer-name t)
+          ;; Not "WebKit: Lean Infoview" above the page, as a browser's
+          ;; title bar: the mode line already names the buffer.
+          (setq-local header-line-format nil)
           (lean4-infoview-keys-mode 1)))
       (setq lean4-infoview--xwidget-buffer buf))
     (display-buffer-in-side-window buf '((side . right) (window-width . 0.4)))
