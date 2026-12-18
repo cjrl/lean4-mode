@@ -1658,6 +1658,26 @@ so responses are delimited by their Content-Length."
               (should (string-suffix-p "setFocused?.(false)" (car codes))))))
       (kill-buffer iv))))
 
+(ert-deftest lean4-test-infoview-style-region-foreground ()
+  "A region with a light background and dark foreground (Solarized) stays readable."
+  (let ((faces '((region :background "#93a1a1" :foreground "#002b36"))))
+    (cl-letf* ((orig (symbol-function 'lean4-infoview--color))
+               ((symbol-function 'lean4-infoview--color)
+                (lambda (face attr fallback)
+                  (let ((spec (cdr (assq face faces))))
+                    (if (plist-member spec attr) (or (plist-get spec attr) fallback)
+                      (funcall orig face attr fallback))))))
+      (let ((css (lean4-infoview--style)))
+        (should (string-match-p "--vscode-editor-selectionBackground: #93a1a1;" css))
+        (should (string-match-p "--lean4-selection-foreground: #002b36;" css))
+        (should (string-match-p "\\.highlight \\*.*color: var(--lean4-selection-foreground) !important" css))
+        (should (string-match-p "--vscode-editorOverviewRuler-rangeHighlightForeground: #93a1a1;" css)))
+      ;; A region with only a background leaves the text color alone.
+      (setq faces '((region :background "#264f78" :foreground nil)))
+      (let ((css (lean4-infoview--style)))
+        (should (string-match-p "--lean4-selection-foreground: inherit;" css))
+        (should-not (string-match-p "\\.highlight \\*" css))))))
+
 (ert-deftest lean4-test-infoview-toggle-cursor ()
   (let ((lean4-infoview-cursor 'text) code)
     (should (string-match-p "data-cursor=\"text\"" (lean4-infoview--page)))

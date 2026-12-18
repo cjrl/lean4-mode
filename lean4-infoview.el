@@ -479,6 +479,10 @@ A connection can carry several requests, possibly arriving together."
          (fg (lean4-infoview--color 'default :foreground (if dark "#d4d4d4" "#1f1f1f")))
          (hl (lean4-infoview--color 'highlight :background (if dark "#2a2d2e" "#e8e8e8")))
          (region (lean4-infoview--color 'region :background (if dark "#264f78" "#add6ff")))
+         ;; Themes such as Solarized draw the region with a light
+         ;; background and a dark foreground: without the foreground
+         ;; too, highlighted text would be unreadable.
+         (region-fg (lean4-infoview--color 'region :foreground nil))
          (link (lean4-infoview--color 'link :foreground (if dark "#3794ff" "#006ab1")))
          (err (lean4-infoview--color 'error :foreground "#f14c4c"))
          (border (lean4-infoview--color 'shadow :foreground (if dark "#454545" "#c8c8c8")))
@@ -502,6 +506,7 @@ A connection can carry several requests, possibly arriving together."
             ("list-inactiveSelectionBackground" . ,hl)
             ("list-focusOutline" . ,link) ("focusBorder" . ,link)
             ("editor-selectionBackground" . ,region)
+            ("editorOverviewRuler-rangeHighlightForeground" . ,region)
             ("editor-findMatchBackground" . ,hl)
             ("textLink-foreground" . ,link) ("textPreformat-foreground" . ,fg)
             ("textCodeBlock-background" . ,hl) ("errorForeground" . ,err)
@@ -524,6 +529,7 @@ A connection can carry several requests, possibly arriving together."
             ("font-weight" . "normal") ("editor-font-weight" . "normal")
             ("editor-line-height" . ,(format "%dpx" (round (* px 1.4)))))))
     (push (cons "lean4-cursor" cursor) vars)
+    (push (cons "lean4-selection-foreground" (or region-fg "inherit")) vars)
     (concat ":root {\n"
             (mapconcat (lambda (v)
                          (format (if (string-prefix-p "lean4-" (car v)) "  --%s: %s;" "  --vscode-%s: %s;")
@@ -531,7 +537,15 @@ A connection can carry several requests, possibly arriving together."
                        vars "\n")
             "\n}\nbody { background: var(--vscode-editor-background); "
             "color: var(--vscode-foreground); font-family: var(--vscode-font-family); "
-            "font-size: var(--vscode-font-size); margin: 0; padding: 0 8px; }\n")))
+            "font-size: var(--vscode-font-size); margin: 0; padding: 0 8px; }\n"
+            ;; The infoview colors only the background of hovered and
+            ;; selected terms; give them the region's foreground too.
+            (if region-fg
+                (concat ".highlight, .highlight *, .highlight-selected, .highlight-selected * "
+                        "{ color: var(--lean4-selection-foreground) !important; }\n")
+              "")
+            "::selection { background: var(--vscode-editor-selectionBackground); "
+            "color: var(--lean4-selection-foreground); }\n")))
 
 (defun lean4-infoview--blink ()
   "Return how the infoview's cursor blinks, following `blink-cursor-mode'.

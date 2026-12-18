@@ -59,6 +59,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   Emacs 30.2 as well as the built-in Eglot.
 
 ### Fixed
+- A hovered or selected term in the infoview is readable under themes whose
+  region has a light background and a dark foreground, such as Solarized
+  Dark: the term now takes the region's foreground as well.
 - Eldoc in Flymake's diagnostics list (`C-c C-l`) signalled
   `wrong-type-argument flymake--diag` instead of showing the full message.
 - The infoview no longer fails on deeply nested goals and messages, such as
