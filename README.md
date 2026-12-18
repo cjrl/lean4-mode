@@ -75,8 +75,11 @@ Without evil, Emacs's keys work too: `C-n` `C-p` `C-f` `C-b` `M-f` `M-b`
 <details>
 <summary>Building Emacs with xwidgets</summary>
 
-Emacs 30 refuses to build xwidgets against WebKitGTK 2.42 and later. The fix
-from Emacs master ([`4e855f90d1`](https://github.com/emacs-mirror/emacs/commit/4e855f90d1))
+Emacs 31 builds xwidgets against current WebKitGTK as is: configure with
+`--with-xwidgets` (and the `libwebkit2gtk-4.1-dev` package or your
+distribution's equivalent). Emacs 30 refuses WebKitGTK 2.42 and later; the
+fix from Emacs 31
+([`4e855f90d1`](https://github.com/emacs-mirror/emacs/commit/4e855f90d1))
 applies cleanly to the `emacs-30` branch. With some GPUs (seen with NVIDIA),
 WebKit's DMA-BUF renderer makes Emacs abort when the infoview opens; start
 Emacs with `WEBKIT_DISABLE_DMABUF_RENDERER=1` to avoid it.
@@ -179,6 +182,19 @@ or Chrome/Chromium.
 ```
 
 Then open a `.lean` file. Lean starts by itself (`lake serve` in a project).
+
+**Recommended:** [company](https://company-mode.github.io/) and
+[eldoc-box](https://github.com/casouri/eldoc-box), for the completion and
+hover popups in the tour. Without them, completion and hovers still work,
+in `*Completions*` and the echo area. Optionally:
+
+```elisp
+(use-package company
+  :hook (lean4-mode . company-mode))
+
+(use-package eldoc-box
+  :hook (eglot-managed-mode . eldoc-box-hover-mode))
+```
 
 ## Keys
 
