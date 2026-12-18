@@ -827,7 +827,9 @@ Lean buffer the infoview follows."
                                         :processing (vconcat lean4-fringe-data)))))))
     (when buf
       (setq lean4-infoview--last-location (lean4-infoview--location buf))
-      (lean4-infoview--call id "changedCursorLocation" lean4-infoview--last-location))))
+      (lean4-infoview--call id "changedCursorLocation" lean4-infoview--last-location))
+    ;; The page assumes it has focus; it usually opens beside the code.
+    (lean4-infoview--focus)))
 
 (defun lean4-infoview--subscribed (prop method)
   "Return the ready pages subscribed to METHOD in PROP."
@@ -1250,20 +1252,27 @@ Vim's, and Emacs's where they don't clash with them.")
 (declare-function evil-define-minor-mode-key "evil-core")
 
 (defun lean4-infoview--focus (&rest _)
-  "Show the infoview's cursor hollow when its window is not selected."
+  "Show the infoview's cursor hollow unless its window is selected.
+As Emacs's own cursor, it is also hollow when Emacs's frame is not
+focused."
   (when-let* ((buf lean4-infoview--xwidget-buffer)
               ((buffer-live-p buf)))
     (lean4-infoview-eval
      (format "document.body.dataset.emacsFocus = '1'; window.leanKeys?.setFocused?.(%s)"
-             (if (eq (window-buffer (selected-window)) buf) "true" "false")))))
+             (if (and (eq (window-buffer (selected-window)) buf)
+                      (eq (frame-focus-state) t))
+                 "true" "false")))))
 
 (define-minor-mode lean4-infoview-keys-mode
   "Move around the infoview in an xwidget buffer as in any other buffer.
 \\{lean4-infoview-keys-mode-map}"
   :keymap lean4-infoview-keys-mode-map
   (if lean4-infoview-keys-mode
-      (add-hook 'window-selection-change-functions #'lean4-infoview--focus)
-    (remove-hook 'window-selection-change-functions #'lean4-infoview--focus)))
+      (progn
+        (add-hook 'window-selection-change-functions #'lean4-infoview--focus)
+        (add-function :after after-focus-change-function #'lean4-infoview--focus))
+    (remove-hook 'window-selection-change-functions #'lean4-infoview--focus)
+    (remove-function after-focus-change-function #'lean4-infoview--focus)))
 
 (with-eval-after-load 'evil
   ;; Take precedence over evil's (and evil-collection's xwidget) keys.

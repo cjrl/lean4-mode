@@ -1634,6 +1634,30 @@ so responses are delimited by their Content-Length."
         (should-not lean4-infoview--selecting)
         (should (equal (car codes) "window.leanKeys && leanKeys.key(\"y\", 1)"))))))
 
+;; The page first assumes it has focus, though it opens beside the code.
+(ert-deftest lean4-test-infoview-cursor-focus ()
+  "A page is told at once whether the infoview's window is selected."
+  (let* ((lean4-infoview--clients (make-hash-table :test #'equal))
+         (lean4-infoview--last-buffer nil)
+         (lean4-infoview--config nil)
+         (iv (generate-new-buffer "*iv*"))
+         (lean4-infoview--xwidget-buffer iv)
+         codes)
+    (unwind-protect
+        (cl-letf (((symbol-function 'lean4-infoview-eval) (lambda (c) (push c codes)))
+                  ((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+          (lean4-infoview--initialize-client "p")
+          (should (string-suffix-p "setFocused?.(false)" (car codes)))
+          (save-window-excursion
+            (switch-to-buffer iv)
+            (lean4-infoview--focus)
+            (should (string-suffix-p "setFocused?.(true)" (car codes)))
+            ;; Emacs's frame lost focus: hollow, as Emacs's own cursor.
+            (cl-letf (((symbol-function 'frame-focus-state) (lambda (&rest _) nil)))
+              (lean4-infoview--focus)
+              (should (string-suffix-p "setFocused?.(false)" (car codes))))))
+      (kill-buffer iv))))
+
 (ert-deftest lean4-test-infoview-toggle-cursor ()
   (let ((lean4-infoview-cursor 'text) code)
     (should (string-match-p "data-cursor=\"text\"" (lean4-infoview--page)))

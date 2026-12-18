@@ -39,7 +39,8 @@ caretEl.id = CARET
 caretEl.hidden = true
 
 let mode = document.body.dataset.cursor === 'term' ? 'term' : 'text'
-let focused = true
+// Emacs tells an xwidget page; a browser window knows itself.
+let focused = document.hasFocus()
 let pos = null          // {node, offset}: the character the cursor is on
 let goalX = null        // the column j and k keep to, in pixels
 let anchor = null       // where the selection started, a position, or null
