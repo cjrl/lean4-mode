@@ -533,6 +533,13 @@ A connection can carry several requests, possibly arriving together."
             "color: var(--vscode-foreground); font-family: var(--vscode-font-family); "
             "font-size: var(--vscode-font-size); margin: 0; padding: 0 8px; }\n")))
 
+(defun lean4-infoview--blink ()
+  "Return how the infoview's cursor blinks, following `blink-cursor-mode'.
+That is \"INTERVAL DELAY BLINKS\", or \"off\"."
+  (if (bound-and-true-p blink-cursor-mode)
+      (format "%s %s %d" blink-cursor-interval blink-cursor-delay blink-cursor-blinks)
+    "off"))
+
 (defun lean4-infoview--page ()
   "Return the HTML of the infoview page."
   (concat "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\">\n"
@@ -552,7 +559,8 @@ A connection can carry several requests, possibly arriving together."
           "</script>\n"
           "</head>\n<body class=\"" (if (eq (frame-parameter nil 'background-mode) 'dark)
                                         "vscode-dark" "vscode-light")
-          "\" data-cursor=\"" (symbol-name lean4-infoview-cursor) "\">\n<div id=\"react_root\"></div>\n"
+          "\" data-cursor=\"" (symbol-name lean4-infoview-cursor)
+          "\" data-blink=\"" (lean4-infoview--blink) "\">\n<div id=\"react_root\"></div>\n"
           "<script type=\"module\" src=\"/host/client.js\"></script>\n"
           "<script type=\"module\" src=\"/host/keys.js\"></script>\n"
           "<script type=\"module\" src=\"/host/caret.js\"></script>\n"

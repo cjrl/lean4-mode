@@ -344,6 +344,60 @@ WHAT describes the condition in failure messages."
           (lean4-ivtest-wait-for "leanKeys.current() !== undefined" "a term selected"))
       (setq lean4-infoview-cursor 'text))))
 
+(defun lean4-ivtest-click (code dx)
+  "Click DX pixels right of the element CODE evaluates to, at its middle."
+  (lean4-ivtest-eval
+   (format "(() => { const r = (%s).getBoundingClientRect();
+              document.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, button: 0,
+                clientX: r.right + %d, clientY: r.top + r.height / 2})); return true })()"
+           code dx)))
+
+(ert-deftest lean4-ivtest-text-cursor-click ()
+  "A click puts the cursor on the nearest character, as in a buffer."
+  (lean4-ivtest-with-goals
+    (let ((prop "[...document.querySelectorAll('#react_root *')].find(e => e.childElementCount === 0 && e.textContent.trim() === 'Prop')"))
+      (lean4-ivtest-click prop -3)
+      (should (equal (lean4-ivtest-caret) '("p" "p q : Prop" 9)))
+      ;; Past the end of the line: its last character.
+      (lean4-ivtest-click prop 200)
+      (should (equal (lean4-ivtest-caret) '("p" "p q : Prop" 9)))
+      ;; Boxes without width, as WebKit gives collapsed white space, are
+      ;; not characters: a zero-width space has one in Chrome.
+      (unwind-protect
+          (progn
+            (lean4-ivtest-eval (format "(() => { const z = document.createElement('span');
+                                         z.id = 'zero'; z.textContent = '\\u200b';
+                                         (%s).after(z); return true })()" prop))
+            (lean4-ivtest-wait-for "document.getElementById('zero')" "the zero-width space")
+            (should (lean4-ivtest-eval "(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('zero'));
+                                          const b = r.getClientRects()[0]; return b.width === 0 && b.height > 0 })()"))
+            (lean4-ivtest-click prop 200)
+            (lean4-ivtest-key "$")
+            (should (equal (lean4-ivtest-caret) '("p" "p q : Prop" 9)))
+            (should (> (lean4-ivtest-eval "parseFloat(document.getElementById('lean4-caret').style.width)") 3)))
+        (lean4-ivtest-eval "document.getElementById('zero')?.remove(), true")))))
+
+(ert-deftest lean4-ivtest-text-cursor-blinks ()
+  "The cursor blinks as `blink-cursor-mode' says, starting again when it moves."
+  (lean4-ivtest-with-goals
+    (lean4-ivtest-eval "leanKeys.setFocused(true)")
+    (let ((style "(() => { const s = getComputedStyle(document.getElementById('lean4-caret'));
+                    return [s.animationName, s.animationIterationCount, s.animationDuration].join(' ') })()"))
+      (should (equal (lean4-ivtest-eval style)
+                     (if (bound-and-true-p blink-cursor-mode)
+                         (format "lean4-caret-blink %d %gs" blink-cursor-blinks (* 2 blink-cursor-interval))
+                       "none 1 0s")))
+      (when (bound-and-true-p blink-cursor-mode)
+        ;; Each move restarts it.
+        (lean4-ivtest-eval "window.__anim = document.getElementById('lean4-caret').getAnimations()[0], true")
+        (lean4-ivtest-key "j")
+        (should (lean4-ivtest-eval "document.getElementById('lean4-caret').getAnimations()[0] !== window.__anim"))
+        ;; Not when the window is not selected: then it is hollow.
+        (lean4-ivtest-eval "leanKeys.setFocused(false)")
+        (should (equal (lean4-ivtest-eval "document.getElementById('lean4-caret').className") "unfocused"))
+        (should (equal (lean4-ivtest-eval style) "none 1 0s"))
+        (lean4-ivtest-eval "leanKeys.setFocused(true)")))))
+
 (ert-deftest lean4-ivtest-try-this-inserts-into-the-buffer ()
   (lean4-ivtest-with-infoview
     (lean4-ivtest-move-to "exact?")

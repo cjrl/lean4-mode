@@ -26,6 +26,11 @@ style.textContent = `
   color: var(--vscode-editor-background);
   white-space: pre; overflow: hidden; text-align: center;
 }
+#${CARET}.blink {
+  animation: lean4-caret-blink var(--lean4-blink-period) step-end var(--lean4-blink-delay)
+             var(--lean4-blink-count);
+}
+@keyframes lean4-caret-blink { 0% { visibility: hidden } 50% { visibility: visible } }
 #${CARET}.unfocused {
   background: transparent; color: transparent;
   outline: 1px solid var(--lean4-cursor, var(--vscode-foreground)); outline-offset: -1px;
@@ -39,6 +44,19 @@ caretEl.id = CARET
 caretEl.hidden = true
 
 let mode = document.body.dataset.cursor === 'term' ? 'term' : 'text'
+// As Emacs's `blink-cursor-mode': "INTERVAL DELAY BLINKS" in seconds, or
+// "off".  After BLINKS blinks (0: never) the cursor stays on.
+const blink = (() => {
+    const [interval, delay, blinks] = (document.body.dataset.blink ?? '0.5 0.5 10').split(' ').map(Number)
+    if (!(interval > 0)) return null
+    return { period: `${2 * interval}s`, delay: `${delay}s`, count: blinks > 0 ? String(blinks) : 'infinite' }
+})()
+let blinkFrom = null    // where the cursor was when it started blinking
+if (blink) {
+    document.documentElement.style.setProperty('--lean4-blink-period', blink.period)
+    document.documentElement.style.setProperty('--lean4-blink-delay', blink.delay)
+    document.documentElement.style.setProperty('--lean4-blink-count', blink.count)
+}
 // Emacs tells an xwidget page; a browser window knows itself.
 let focused = document.hasFocus()
 let pos = null          // {node, offset}: the character the cursor is on
@@ -81,8 +99,9 @@ function layout() {
                 range.setStart(node, i)
                 range.setEnd(node, i + len)
                 const rects = range.getClientRects()
-                // Collapsed white space has no box.
-                if (rects.length && (rects[0].width > 0 || rects[0].height > 0)) {
+                // Collapsed white space has no box, or (in WebKit) one
+                // without width: not somewhere the cursor can stand.
+                if (rects.length && rects[rects.length - 1].width > 0.5) {
                     const r = rects[rects.length - 1]
                     chars.push({
                         node, offset: i, len, ch: text.slice(i, i + len),
@@ -186,7 +205,17 @@ function render(scroll = false) {
     if (!c) { caretEl.hidden = true; return undefined }
     const font = getComputedStyle(c.node.parentElement)
     caretEl.hidden = false
-    caretEl.className = focused ? '' : 'unfocused'
+    // Blinking starts again whenever the cursor moves, as in Emacs.
+    const here = `${c.index}:${c.left}:${c.top}:${focused}`
+    if (!focused || !blink) {
+        caretEl.className = focused ? '' : 'unfocused'
+        blinkFrom = null
+    } else if (here !== blinkFrom) {
+        blinkFrom = here
+        caretEl.className = ''
+        void caretEl.offsetWidth // restart the animation
+        caretEl.className = 'blink'
+    }
     caretEl.textContent = c.ch === ' ' || c.ch === ' ' ? ' ' : c.ch
     Object.assign(caretEl.style, {
         left: c.left + 'px', top: c.top + 'px',
@@ -543,14 +572,29 @@ leanKeys.caretTo = text => {
     return false
 }
 
+// The character nearest the point X, Y of the page, or undefined.  Past
+// the end of a line that is its last character, as in a buffer.
+function nearest(x, y) {
+    const { lines } = layout()
+    let line, best = Infinity
+    for (const l of lines) {
+        const d = y < l.top ? l.top - y : y > l.bottom ? y - l.bottom : 0
+        if (d < best) { best = d; line = l }
+    }
+    if (!line) return undefined
+    let c = line.chars[0]
+    for (const d of line.chars) {
+        const dx = x < d.left ? d.left - x : x > d.right ? x - d.right : 0
+        const cx = x < c.left ? c.left - x : x > c.right ? x - c.right : 0
+        if (dx < cx) c = d
+    }
+    return c
+}
+
 // A click puts the cursor where it is, as in a buffer.
 document.addEventListener('mouseup', e => {
     if (mode !== 'text' || e.button !== 0 || !window.getSelection().isCollapsed) return
-    const r = document.caretRangeFromPoint?.(e.clientX, e.clientY)
-    if (!r) return
-    const { chars } = layout()
-    const c = chars.find(c => c.node === r.startContainer && c.offset <= r.startOffset && r.startOffset < c.offset + c.len) ??
-        chars.find(c => c.node === r.startContainer)
+    const c = nearest(e.clientX + window.scrollX, e.clientY + window.scrollY)
     if (c) setIndex(c.index)
 }, true)
 
