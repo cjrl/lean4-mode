@@ -1,20 +1,21 @@
 #!/bin/sh
-# Record the README's demo GIFs (doc/images/demo-*.gif).
+# Record the README's tour (doc/images/tour.gif).
 #
-# Needs Xvfb, ffmpeg (with x11grab), Lean, and an Emacs built with
+# Needs Xvfb, ffmpeg (with x11grab and drawtext), Python 3, Lean, Noto
+# Sans, and an Emacs built with
 # xwidgets whose init.el loads lean4-mode.  Nothing appears on your
 # screen: Emacs runs on a virtual display.
 #
-#   doc/demo/record.sh [cursor,goto,theme,cube]
+#   doc/demo/record.sh
 #
-# XVFB and FFMPEG name the programs if they are not on PATH.  The cube
-# scene needs ProofWidgets: run `lake build' in doc/demo/cube first, or
-# point DEMO_CUBE at a Cube.lean in another project where it is built.
+# XVFB and FFMPEG name the programs if they are not on PATH.  The tour
+# opens a ProofWidgets widget: run `lake build' in doc/demo/cube first,
+# or point DEMO_CUBE at a Cube.lean in another project where it is built.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 images=$here/../images
-scenes=${1:-cursor,goto,theme,cube}
+scenes=tour
 cube=${DEMO_CUBE:-$here/cube/Cube.lean}
 out=$(mktemp -d)
 display=:${DEMO_DISPLAY_NUMBER:-99}
@@ -32,9 +33,8 @@ if [ -e "$out/error.txt" ]; then
   exit 1
 fi
 
-for scene in $(echo "$scenes" | tr , ' '); do
-  "$ffmpeg" -loglevel error -y -i "$out/$scene.mkv" \
-    -vf "fps=12,split[a][b];[a]palettegen=stats_mode=diff:max_colors=128[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
-    -loop 0 "$images/demo-$scene.gif"
-  echo "doc/images/demo-$scene.gif"
-done
+(cd "$out" && python3 "$here/captions.py" "$ffmpeg" tour)
+"$ffmpeg" -loglevel error -y -i "$out/tour-captioned.mkv" \
+  -vf "fps=12,split[a][b];[a]palettegen=stats_mode=diff:max_colors=160[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
+  -loop 0 "$images/tour.gif"
+echo doc/images/tour.gif
