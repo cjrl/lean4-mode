@@ -1,0 +1,9 @@
+name = "Cube"
+
+[[require]]
+name = "proofwidgets"
+git = "https://github.com/leanprover-community/ProofWidgets4"
+rev = "v0.0.74"
+
+[[lean_lib]]
+name = "Cube"

@@ -14,7 +14,7 @@ This is a fork of the Eglot port of `lean4-mode` (bustercopley → ultronozm →
 infoview, makes the mode much faster, and removes friction from everyday
 editing.
 
-![The Rubik's cube widget from ProofWidgets, in the infoview next to the Lean source](doc/images/infoview-widget.png)
+![The Rubik's cube widget from ProofWidgets in the infoview, next to the Lean source: its slider plays the moves and dragging turns it](doc/images/demo-cube.gif)
 
 ## Features
 
@@ -45,6 +45,8 @@ with evil's keys (or Emacs's, without evil) in the xwidget buffer and
 Vim's in the browser window. The term under the cursor is highlighted,
 and `K` shows its type.
 
+![Moving a block cursor over the goal with j, k, w and $, then K for the type of oddSum and K again for its documentation, and yy to copy a line](doc/images/demo-cursor.gif)
+
 | Key                       | Action                                         |
 |---------------------------|------------------------------------------------|
 | `h` `j` `k` `l`           | character and line (counts work: `3j`)         |
@@ -73,6 +75,13 @@ after other face changes. Evil's window keys (`C-w`), `:` and your leader
 key work as elsewhere. Editing keys (`x`, `i`, `p`, …) say the buffer is
 read-only, and the keys evil-collection gives web pages (new tabs, other
 URLs, history) do nothing, so the infoview can't be lost by accident.
+
+![gd on the hypothesis ih jumps to where induction introduced it, C-o comes back, and gd on oddSum opens its definition](doc/images/demo-goto.gif)
+
+![The infoview's text scaled with + and -, then a switch from Solarized Dark to Solarized Light that restyles the infoview at once](doc/images/demo-theme.gif)
+
+The demos are recorded with [`doc/demo/record.sh`](doc/demo/record.sh),
+which drives Emacs with real keys on a virtual display.
 
 With `lean4-infoview-cursor` set to `term` (or after `C-c C-t`), `j`/`k`
 jump between terms instead, `l`/`h` go into and out of them, `w`/`b` go
