@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        emacs: ["29.4", "30.2", "snapshot"]
+        emacs: ["29.4", "30.2", "31.1", "snapshot"]
         eglot: ["built-in"]
         include:
           # 30.2 ships Eglot 1.17; also test the newest release on GNU ELPA.

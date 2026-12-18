@@ -1,5 +1,5 @@
 [![test](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml)
-[![Emacs](https://img.shields.io/badge/Emacs-29.4%20%7C%2030.2%20%7C%20snapshot-7F5AB6?logo=gnuemacs&logoColor=white)](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml)
+[![Emacs](https://img.shields.io/badge/Emacs-29.4%20%7C%2030.2%20%7C%2031.1%20%7C%20snapshot-7F5AB6?logo=gnuemacs&logoColor=white)](https://github.com/cjrl/lean4-mode/actions/workflows/test.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 # lean4-mode
@@ -75,12 +75,18 @@ Without evil, Emacs's keys work too: `C-n` `C-p` `C-f` `C-b` `M-f` `M-b`
 <details>
 <summary>Building Emacs with xwidgets</summary>
 
-Emacs 31 builds xwidgets against current WebKitGTK as is: configure with
-`--with-xwidgets` (and the `libwebkit2gtk-4.1-dev` package or your
-distribution's equivalent). Emacs 30 refuses WebKitGTK 2.42 and later; the
-fix from Emacs 31
-([`4e855f90d1`](https://github.com/emacs-mirror/emacs/commit/4e855f90d1))
-applies cleanly to the `emacs-30` branch. With some GPUs (seen with NVIDIA),
+Configure Emacs with `--with-xwidgets`, with WebKitGTK's development
+package installed (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu).
+
+- **Emacs 31:** builds as is.
+- **Emacs 30 and earlier:** need the fix from Emacs 31,
+  [`4e855f90d1`](https://github.com/emacs-mirror/emacs/commit/4e855f90d1).
+  Without it, Emacs 30's configure refuses current WebKitGTK (2.42 and
+  later), and Emacs 29 builds but aborts when the infoview opens. The patch
+  applies cleanly to the `emacs-30` branch; on Emacs 29, make its
+  `src/xwidget.c` change (turning off hardware acceleration) by hand.
+
+With some GPUs (seen with NVIDIA),
 WebKit's DMA-BUF renderer makes Emacs abort when the infoview opens; start
 Emacs with `WEBKIT_DISABLE_DMABUF_RENDERER=1` to avoid it.
 
