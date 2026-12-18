@@ -57,6 +57,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   Emacs 30.2 as well as the built-in Eglot.
 
 ### Fixed
+- The goal buffer could open a second RPC session when a refresh started
+  while another was still connecting (Emacs runs timers while it waits).
 - A hovered or selected term in the infoview is readable under themes whose
   region has a light background and a dark foreground, such as Solarized
   Dark: the term now takes the region's foreground as well.

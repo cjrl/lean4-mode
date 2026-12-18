@@ -443,6 +443,33 @@ no language server is started."
       (should (= connects 3))
       (should (equal lean4--rpc-sessionId "s3")))))
 
+(ert-deftest lean4-test-rpc-connect-not-reentered ()
+  "A refresh that starts while a connect waits does not connect again."
+  (let ((lean4--rpc-server nil) (lean4--rpc-uri nil) (lean4--rpc-sessionId nil)
+        (lean4--rpc-textDocument nil) (lean4--rpc-position nil)
+        (lean4--rpc-timer 'fake-timer) (lean4--rpc-connecting nil)
+        (connects 0) nested)
+    (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'server))
+              ((symbol-function 'eglot--TextDocumentPositionParams)
+               (lambda () (list :textDocument (list :uri "file:///A.lean")
+                                :position (list :line 0 :character 0))))
+              ((symbol-function 'jsonrpc-request)
+               (lambda (&rest _)
+                 (cl-incf connects)
+                 ;; Emacs runs timers while it waits: one refreshes.
+                 (setq nested (list (lean4--rpc-connect)))
+                 (list :sessionId "s1"))))
+      (should (lean4--rpc-connect))
+      (should (= connects 1))
+      (should (equal nested '(nil)))
+      (should (equal lean4--rpc-sessionId "s1"))
+      (should-not lean4--rpc-connecting)
+      ;; A failed connect doesn't leave the flag set.
+      (lean4--rpc-reset)
+      (cl-letf (((symbol-function 'jsonrpc-request) (lambda (&rest _) (error "Timed out"))))
+        (should-error (lean4--rpc-connect)))
+      (should-not lean4--rpc-connecting))))
+
 (ert-deftest lean4-test-rpc-expired-session-reconnects ()
   (let ((lean4--rpc-server 'srv) (lean4--rpc-uri "file:///A.lean")
         (lean4--rpc-sessionId "old") (refreshes 0))

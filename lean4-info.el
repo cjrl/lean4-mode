@@ -283,30 +283,44 @@ an experimental feature that requires further testing."
         lean4--rpc-position nil
         lean4--rpc-sessionId nil))
 
+(defvar lean4--rpc-connecting nil
+  "Non-nil while a connect request waits for its session.")
+
 (defun lean4--rpc-connect (&optional buf)
   "Make sure an RPC session for BUF exists, and record the current position.
 This sets the variables lean4--rpc-*.  A session is reused for as
 long as the server and document stay the same, so the (synchronous)
 connect request is only sent when switching files or after the
-server restarts, not on every refresh."
+server restarts, not on every refresh.
+
+Return non-nil when the session is ready.  Return nil if another
+connect is still waiting for its answer: Emacs runs timers while it
+waits, so a refresh can start inside another's connect, and it must
+not open a second session."
   (unless buf (setq buf (current-buffer)))
   (with-current-buffer buf
     (let* ((server (eglot-current-server))
            (textdoc-pos (eglot--TextDocumentPositionParams))
            (textdoc (plist-get textdoc-pos :textDocument))
            (uri (plist-get textdoc :uri)))
-      (unless (and lean4--rpc-sessionId
-                   (eq server lean4--rpc-server)
-                   (equal uri lean4--rpc-uri))
-        (let ((response (jsonrpc-request server :$/lean/rpc/connect `(:uri ,uri))))
-          (setq lean4--rpc-server server
-                lean4--rpc-uri uri
-                lean4--rpc-sessionId (plist-get response :sessionId))))
-      (setq lean4--rpc-textDocument textdoc
-            lean4--rpc-position (plist-get textdoc-pos :position))
-      (unless lean4--rpc-timer
-        (setq lean4--rpc-timer
-              (run-with-timer 0 5 #'lean4-info--rpc-keepalive))))))
+      (unless (or lean4--rpc-connecting
+                  (and lean4--rpc-sessionId
+                       (eq server lean4--rpc-server)
+                       (equal uri lean4--rpc-uri)))
+        (setq lean4--rpc-connecting t)
+        (unwind-protect
+            (let ((response (jsonrpc-request server :$/lean/rpc/connect `(:uri ,uri))))
+              (setq lean4--rpc-server server
+                    lean4--rpc-uri uri
+                    lean4--rpc-sessionId (plist-get response :sessionId)))
+          (setq lean4--rpc-connecting nil)))
+      (unless lean4--rpc-connecting
+        (setq lean4--rpc-textDocument textdoc
+              lean4--rpc-position (plist-get textdoc-pos :position))
+        (unless lean4--rpc-timer
+          (setq lean4--rpc-timer
+                (run-with-timer 0 5 #'lean4-info--rpc-keepalive)))
+        t))))
 
 (defconst lean4--rpc-needs-reconnect -32900
   "JSON-RPC error code the Lean server uses for an expired RPC session.")
@@ -518,7 +532,12 @@ PS is a list of tag IDs."
         ;; It might be more elegant to do the following once, when we
         ;; switch to a lean buffer, but putting it here seems more
         ;; robust.
-        (lean4--rpc-connect) ;; sets the variables lean4--rpc-*
+        (if (not (lean4--rpc-connect)) ;; sets the variables lean4--rpc-*
+            ;; Another refresh is connecting: try again once it's done.
+            (run-with-timer 0.1 nil (lambda ()
+                                      (when (buffer-live-p buf)
+                                        (with-current-buffer buf
+                                          (lean4-info-buffer-refresh)))))
         (jsonrpc-async-request
          server :$/lean/rpc/call
          `(:method "Lean.Widget.getInteractiveGoals"
@@ -546,7 +565,7 @@ PS is a list of tag IDs."
          :success-fn
          (lambda (result)
            (setq term-goal (when result (lean4-info-parse-goal result)))
-           (funcall handle-response)))))))
+           (funcall handle-response))))))))
 
 (defun lean4-toggle-info ()
   "Show infos at the current point."
