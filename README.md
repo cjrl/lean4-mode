@@ -161,7 +161,10 @@ Isearch too.
   on any term. A ✓ in the fringe marks each finished proof.
 - **Projects.** `C-c C-b` runs `lake build` with clickable errors,
   `M-x lean4-lake-cache-get` fetches the Mathlib cache, and when imports go
-  stale a header line offers to rebuild them.
+  stale, or Lean stops processing a file, a header line offers to restart it.
+- **Progress.** While Lean works through a file, a thin bar in the fringe
+  marks the lines still to go and the mode line shows how far along it is
+  (`Lean 4 ⋯64%`).
 - **Standalone files.** A `.lean` file outside any project gets
   `lean --server` with elan's default toolchain, as in VS Code.
 
@@ -246,6 +249,8 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-input-method`              | `abbrev`              | `quail` for the old input method            |
 | `lean4-send-changes-delay`        | `0.1`                 | seconds before edits reach Lean             |
 | `lean4-show-goals-accomplished`   | `t`                   | the ✓ fringe marks                          |
+| `lean4-show-file-progress`        | `both`                | `fringe`, `mode-line` or `nil` for progress |
+| `lean4-file-progress-delay`       | `0.5`                 | seconds before the fringe bar appears       |
 
 </details>
 

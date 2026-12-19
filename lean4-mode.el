@@ -505,6 +505,11 @@ Invokes `lean4-mode-hook'."
   (setq-local next-error-function 'flymake-goto-next-error)
   (when lean4-sticky (lean4-sticky-mode 1))
   (add-to-invisibility-spec 'lean4-fold)
+  ;; Marks and bars drawn before the mode ran again (`revert-buffer',
+  ;; `normal-mode') would otherwise stay: their bookkeeping is reset.
+  (lean4-fringe-clear)
+  (lean4-markers-clear)
+  (setq-local mode-line-process '(:eval (lean4-fringe-mode-line)))
 
   (if (fboundp 'electric-indent-local-mode)
       (electric-indent-local-mode -1))

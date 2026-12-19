@@ -138,7 +138,13 @@ diagnostics, and whether any diagnostic reports stale imports."
   "Non-nil if we already restarted the file for the current staleness.")
 
 (defvar-local lean4-markers--saved-header-line nil
-  "The `header-line-format' to restore once imports are up to date.")
+  "The `header-line-format' to restore once the notice goes.")
+
+(defvar-local lean4-markers--fatal nil
+  "Non-nil if Lean reported a fatal error for this file.")
+
+(defvar-local lean4-markers--notice nil
+  "The kind of header-line notice shown: `stale', `fatal' or nil.")
 
 (defvar-local lean4-markers--shown []
   "Visible LSP diagnostics of the current document version.")
@@ -198,7 +204,9 @@ Nothing is redrawn if the marks are unchanged since the last call."
   (let ((wanted (and lean4-show-goals-accomplished lean4-markers--accomplished)))
     (unless (and (equal wanted lean4-markers--drawn)
                  (or wanted (null lean4-markers--overlays)))
-      (mapc #'delete-overlay lean4-markers--overlays)
+      ;; By property, not the list: the list is wiped when the major
+      ;; mode runs again, and its marks would then pile up.
+      (lean4-markers-clear)
       (setq lean4-markers--overlays nil
             lean4-markers--drawn wanted)
       (when wanted
@@ -225,41 +233,69 @@ Nothing is redrawn if the marks are unchanged since the last call."
   (interactive)
   (lean4-refresh-file-dependencies))
 
-(defun lean4-markers--header-line ()
-  "Return the header line shown while imports are out of date."
+(defun lean4-markers--header-line (text help)
+  "Return a header line saying TEXT, with a button to restart the file.
+HELP describes what the button does."
   (let ((map (make-sparse-keymap)))
     (define-key map [header-line mouse-1] #'lean4-markers--restart-button-action)
     (concat
-     (propertize " Imports are out of date. " 'face 'lean4-stale-imports-face)
-     (propertize "[Rebuild imports]"
+     (propertize (concat " " text " ") 'face 'lean4-stale-imports-face)
+     (propertize "[Restart file]"
                  'face 'button
                  'mouse-face 'highlight
-                 'help-echo "mouse-1: rebuild this file's imports"
+                 'help-echo (concat "mouse-1: " help)
                  'keymap map)
      (substitute-command-keys
       "  or \\[lean4-refresh-file-dependencies]"))))
 
+(defun lean4-markers--wanted-notice ()
+  "Return the notice the header line should show, or nil."
+  (cond ((and lean4-markers--stale (eq lean4-stale-imports-action 'notify)) 'stale)
+        (lean4-markers--fatal 'fatal)))
+
 (defun lean4-markers-update-stale-imports ()
-  "React to the current buffer's stale-imports state.
+  "Show or hide the header-line notice for stale imports and fatal errors.
 See `lean4-stale-imports-action'."
-  (cond
-   ((not lean4-markers--stale)
-    (when lean4-markers--saved-header-line
-      (setq header-line-format (car lean4-markers--saved-header-line)
-            lean4-markers--saved-header-line nil))
-    (setq lean4-markers--restarted-for-stale nil))
-   ((eq lean4-stale-imports-action 'restart)
-    (unless lean4-markers--restarted-for-stale
+  (if (not lean4-markers--stale)
+      (setq lean4-markers--restarted-for-stale nil)
+    (when (and (eq lean4-stale-imports-action 'restart)
+               (not lean4-markers--restarted-for-stale))
       (setq lean4-markers--restarted-for-stale t)
       (message "Imports of %s are out of date; rebuilding..." (buffer-name))
       (lean4-refresh-file-dependencies)))
-   ((eq lean4-stale-imports-action 'notify)
-    (unless lean4-markers--saved-header-line
-      (setq lean4-markers--saved-header-line (list header-line-format)
-            header-line-format (lean4-markers--header-line))
-      (message "%s"
-               (substitute-command-keys
-                "Imports are out of date: \\[lean4-refresh-file-dependencies] to rebuild them"))))))
+  (let ((wanted (lean4-markers--wanted-notice)))
+    (unless (eq wanted lean4-markers--notice)
+      (unless lean4-markers--saved-header-line
+        (setq lean4-markers--saved-header-line (list header-line-format)))
+      (pcase wanted
+        ('stale
+         (setq header-line-format
+               (lean4-markers--header-line "Imports are out of date."
+                                           "rebuild this file's imports"))
+         (message "%s" (substitute-command-keys
+                        "Imports are out of date: \\[lean4-refresh-file-dependencies] to rebuild them")))
+        ('fatal
+         (setq header-line-format
+               (lean4-markers--header-line "Lean stopped processing this file."
+                                           "rebuild the imports and process the file again"))
+         (message "%s" (substitute-command-keys
+                        "Lean stopped processing this file: \\[lean4-refresh-file-dependencies] to restart it")))
+        (_
+         (setq header-line-format (car lean4-markers--saved-header-line)
+               lean4-markers--saved-header-line nil)))
+      (setq lean4-markers--notice wanted))))
+
+(defun lean4-markers-set-fatal (fatal)
+  "Record whether Lean reported a FATAL error for this buffer."
+  (unless (eq (not fatal) (not lean4-markers--fatal))
+    (setq lean4-markers--fatal fatal)
+    (lean4-markers-update-stale-imports)))
+
+(defun lean4-markers-clear ()
+  "Delete the goals-accomplished overlays of this buffer, stray ones too."
+  (save-restriction
+    (widen)
+    (remove-overlays (point-min) (point-max) 'lean4-goals-accomplished t)))
 
 (defun lean4-markers-update ()
   "Redraw all markers in the current buffer from the last diagnostics."

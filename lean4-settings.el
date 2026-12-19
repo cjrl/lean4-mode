@@ -49,9 +49,21 @@ Set this variable to t to highlight inaccessible names in the info display
 using `font-lock-comment-face' instead of the `✝` suffix used by Lean."
   :type 'boolean)
 
-(defcustom lean4-show-file-progress t
-  "Highlight file progress in the current buffer."
-  :type 'boolean)
+(defcustom lean4-show-file-progress 'both
+  "Where to show how far Lean is through the current file.
+`fringe' draws a thin bar beside the lines still being processed,
+`mode-line' shows a percentage after the mode name, `both' does
+both, and nil neither.  t means `both'.  When Lean stops processing a
+file (a fatal error), a header line says so unless this is nil."
+  :type '(choice (const :tag "Fringe bar and mode line" both)
+                 (const :tag "Fringe bar" fringe)
+                 (const :tag "Mode line" mode-line)
+                 (const :tag "Nowhere" nil)))
+
+(defcustom lean4-file-progress-delay 0.5
+  "Seconds Lean must have been processing before the fringe bar appears.
+Quick re-checks while typing then show no bar at all."
+  :type 'number)
 
 
 (defcustom lean4-autodetect-lean3 nil

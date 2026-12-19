@@ -1810,17 +1810,22 @@ so responses are delimited by their Content-Length."
 
 ;;;; Fringe
 
+(defun lean4-test-progress (kind from to)
+  "Return a fileProgress item of KIND for the 0-based lines FROM to TO."
+  (list :range (list :start (list :line from :character 0)
+                     :end (list :line to :character 0))
+        :kind kind))
+
 (ert-deftest lean4-test-fringe-overlays-replaced-not-accumulated ()
   (with-temp-buffer
     (insert "line 1\nline 2\nline 3\n")
-    (let ((lean4-show-file-progress t)
-          (range (list :start (list :line 1 :character 0)
-                       :end (list :line 2 :character 0))))
-      (setq lean4-fringe-data (vector (list :range range :kind 1)))
+    (let ((lean4-show-file-progress 'both))
+      (setq lean4-fringe-data (vector (lean4-test-progress 1 1 2))
+            lean4-fringe--busy-since 0)
       (lean4-fringe-update-progress-overlays)
       (lean4-fringe-update-progress-overlays)
       (should (= (length (overlays-in (point-min) (point-max))) 1))
-      (setq lean4-fringe-data [])
+      (setq lean4-fringe-data [] lean4-fringe--busy-since nil)
       (lean4-fringe-update-progress-overlays)
       (should (= (length (overlays-in (point-min) (point-max))) 0)))))
 
@@ -1828,10 +1833,9 @@ so responses are delimited by their Content-Length."
   "Bars drawn before the buffer's locals were reset are still cleared."
   (with-temp-buffer
     (insert "line 1\nline 2\nline 3\n")
-    (let ((lean4-show-file-progress t)
-          (range (list :start (list :line 0 :character 0)
-                       :end (list :line 3 :character 0))))
-      (setq lean4-fringe-data (vector (list :range range :kind 2)))
+    (let ((lean4-show-file-progress 'both))
+      (setq lean4-fringe-data (vector (lean4-test-progress 1 0 3))
+            lean4-fringe--busy-since 0)
       (lean4-fringe-update-progress-overlays)
       (should (= (length (overlays-in (point-min) (point-max))) 1))
       ;; As when the major mode runs again.
@@ -1839,6 +1843,77 @@ so responses are delimited by their Content-Length."
       (setq lean4-fringe-data [])
       (lean4-fringe-update-progress-overlays)
       (should (= (length (overlays-in (point-min) (point-max))) 0)))))
+
+(ert-deftest lean4-test-fringe-bar-waits-for-the-delay ()
+  "No bar while processing is younger than `lean4-file-progress-delay'."
+  (with-temp-buffer
+    (insert "line 1\nline 2\nline 3\n")
+    (let ((lean4-show-file-progress 'both)
+          (lean4-file-progress-delay 0.5))
+      (setq lean4-fringe-data (vector (lean4-test-progress 1 0 3))
+            lean4-fringe--busy-since (float-time))
+      (lean4-fringe-update-progress-overlays)
+      (should-not (overlays-in (point-min) (point-max)))
+      (setq lean4-fringe--busy-since (- (float-time) 1))
+      (lean4-fringe-update-progress-overlays)
+      (let ((ov (car (overlays-in (point-min) (point-max)))))
+        (should ov)
+        (should (equal (get-text-property 0 'display (overlay-get ov 'line-prefix))
+                       '(left-fringe lean4-fringe-bar lean4-fringe-progress-face))))
+      (let ((lean4-show-file-progress 'mode-line))
+        (lean4-fringe-update-progress-overlays)
+        (should-not (overlays-in (point-min) (point-max)))))))
+
+(ert-deftest lean4-test-fringe-progress-in-the-mode-line ()
+  (with-temp-buffer
+    (insert (make-string 100 ?\n))
+    (let ((lean4-show-file-progress 'both)
+          (lean4-file-progress-delay 0.5))
+      (cl-letf (((symbol-function 'lean4-markers-set-fatal) #'ignore)
+                ((symbol-function 'lean4-fringe--schedule) #'ignore)
+                ((symbol-function 'lean4-uri-buffers) (lambda (&rest _) (list (current-buffer)))))
+        (lean4-fringe-update nil (vector (lean4-test-progress 1 64 100)) "file:///x.lean")
+        (should (equal (substring-no-properties (lean4-fringe-mode-line)) " ⋯64%"))
+        (let ((lean4-show-file-progress 'fringe))
+          (should-not (lean4-fringe-mode-line)))
+        (lean4-fringe-update nil [] "file:///x.lean")
+        (should-not (lean4-fringe-mode-line))
+        (should-not lean4-fringe--busy-since)))))
+
+(ert-deftest lean4-test-fatal-error-notice ()
+  "A fatal error shows a header line instead of a red bar, until it clears."
+  (with-temp-buffer
+    (let ((lean4-mode-hook nil)) (lean4-mode))
+    (insert "line 1\nline 2\n")
+    (setq header-line-format "original")
+    (let ((lean4-show-file-progress 'both)
+          (inhibit-message t))
+      (cl-letf (((symbol-function 'lean4-fringe--schedule) #'ignore)
+                ((symbol-function 'lean4-uri-buffers) (lambda (&rest _) (list (current-buffer)))))
+        (lean4-fringe-update nil (vector (lean4-test-progress 2 0 2)) "file:///x.lean")
+        (should (string-match-p "Lean stopped processing" header-line-format))
+        (should (string-match-p "C-c C-d" header-line-format))
+        (lean4-fringe-update-progress-overlays)
+        (should-not (seq-filter (lambda (o) (overlay-get o 'lean4-fringe))
+                                (overlays-in (point-min) (point-max))))
+        (should-not (lean4-fringe-mode-line))
+        (lean4-fringe-update nil [] "file:///x.lean")
+        (should (equal header-line-format "original"))))))
+
+(ert-deftest lean4-test-goals-accomplished-marks-do-not-pile-up ()
+  "Re-running the major mode leaves one mark per line, not one more each time."
+  (with-temp-buffer
+    (insert "theorem a : True := trivial\ntheorem b : True := trivial\n")
+    (let ((lean4-mode-hook nil)) (lean4-mode))
+    (let ((lean4-show-goals-accomplished t)
+          (ranges (list (list :start (list :line 0 :character 0)
+                              :end (list :line 0 :character 7)))))
+      (dotimes (_ 3)
+        (let ((lean4-mode-hook nil)) (lean4-mode))
+        (lean4-markers-record ranges nil)
+        (lean4-markers-update-goals-accomplished))
+      (should (= 1 (length (seq-filter (lambda (o) (overlay-get o 'lean4-goals-accomplished))
+                                       (overlays-in (point-min) (point-max)))))))))
 
 ;;;; Compilation
 

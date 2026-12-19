@@ -56,11 +56,22 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   newest Eglot on GNU ELPA, kept apart in `.deps-latest/`; CI runs it on
   Emacs 30.2 as well as the built-in Eglot.
 
+### Changed (affects existing setups)
+- File progress looks like VS Code's: a thin bar in your theme's warning
+  colour at the edge of the fringe, shown only once Lean has been at it
+  for `lean4-file-progress-delay` (0.5 s), instead of a full-width
+  navajo-white or red fringe; the mode line shows how far along the file
+  is (`Lean 4 ⋯64%`). A fatal error no longer paints the file red: a
+  header line says Lean stopped processing it, with a button to restart.
+  `lean4-show-file-progress` now takes `both` (the default), `fringe`,
+  `mode-line` or nil; t still means `both`. The stale-imports button now
+  reads [Restart file].
+
 ### Fixed
 - A red (or orange) processing bar could stay in the fringe for good if
   the major mode ran again while it was shown (`revert-buffer`,
-  `normal-mode`).  Bars are now found by a property, not a buffer-local
-  list.
+  `normal-mode`), and ✓ marks piled up, one more per line each time.
+  Both are now found by an overlay property, not a buffer-local list.
 - The goal buffer could open a second RPC session when a refresh started
   while another was still connecting (Emacs runs timers while it waits).
 - A hovered or selected term in the infoview is readable under themes whose
