@@ -10,6 +10,13 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- Hover popups in the code, as in the infoview: rest the mouse on a term
+  and the whole term is highlighted while a popup below it shows its
+  signature (with Lean's highlighting) and documentation, in your theme's
+  colours (`lean4-hover.el`). `lean4-hover-popup` can show it for the term
+  at point too; `lean4-hover-delay` sets the wait (0.5 s). It follows the
+  mouse through `help-echo` and briefly tracked motion, never by asking the
+  window system on a timer, which delays the xwidget infoview.
 - The infoview has a text cursor, so it reads like any other buffer:
   `hjkl`, words, lines, counts, search, `v`/`V` selection and `y` copies
   with evil's keys (Emacs's without evil); `K` shows the type of the term

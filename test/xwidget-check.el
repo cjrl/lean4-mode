@@ -59,6 +59,67 @@
       (unless (commandp command) (error "%s is not bound in %s" key buffer))
       (call-interactively command))))
 
+;; Mouse hovers in the Lean buffer (not the infoview): a child frame,
+;; so they need a display too.
+
+(defun xwc-pump (pred seconds)
+  "Read events until PRED is non-nil, for up to SECONDS.
+Reading them runs the `help-echo' calls that mouse motion causes, as
+the command loop would.  Unlike `sit-for', this keeps going while
+input (such as the switch-frame events of a display without a
+window manager) is pending; that input is dropped."
+  (let ((deadline (+ (float-time) seconds)) result)
+    (while (and (not (setq result (ignore-errors (funcall pred))))
+                (< (float-time) deadline))
+      (redisplay)
+      (read-event nil nil 0.05))
+    result))
+
+(defun xwc-mouse-to (string offset)
+  "Put the mouse over character OFFSET of the first STRING in the selected window."
+  (goto-char (point-min))
+  (search-forward string)
+  (let* ((xy (posn-x-y (posn-at-point (+ (match-beginning 0) offset))))
+         (edges (window-inside-pixel-edges)))
+    (set-mouse-pixel-position (selected-frame) (+ (nth 0 edges) (car xy) 3)
+                              (+ (nth 1 edges) (cdr xy) 5))))
+
+(defun xwc-hover-checks ()
+  "Check the mouse hover popups of `lean4-hover-mode'."
+  (xwc-check "hover mode on in Lean buffers" lean4-hover-mode)
+  (xwc-mouse-to "Nat.succ" 5)
+  (xwc-check "resting the mouse on a term shows its popup"
+             (xwc-pump (lambda () lean4-hover--shown) 15)
+             lean4-hover--resting)
+  (xwc-check "the whole term is highlighted"
+             (and (overlayp lean4-hover--overlay)
+                  (equal (buffer-substring-no-properties (overlay-start lean4-hover--overlay)
+                                                         (overlay-end lean4-hover--overlay))
+                         "Nat.succ"))
+             lean4-hover--overlay)
+  (xwc-check "the popup shows the signature and the docs"
+             (and (frame-visible-p lean4-hover--frame)
+                  (with-current-buffer " *lean4-hover*"
+                    (and (string-prefix-p "Nat.succ (n : Nat) : Nat" (buffer-string))
+                         (string-search "successor" (buffer-string)))))
+             (with-current-buffer " *lean4-hover*" (buffer-string)))
+  (xwc-check "the popup is below the term, within the frame"
+             (pcase-let ((`(,x . ,y) (frame-position lean4-hover--frame))
+                         (`(,_ ,top) (window-inside-pixel-edges)))
+               (and (>= x 0) (> y top)
+                    (<= (+ x (frame-pixel-width lean4-hover--frame)) (frame-pixel-width)))))
+  (let ((term-start (nth 2 lean4-hover--shown)))
+    (xwc-mouse-to "constructor" 3)
+    (xwc-check "moving off the term closes it"
+               (xwc-pump (lambda () (not (equal (nth 2 lean4-hover--shown) term-start))) 5)))
+  (xwc-check "and resting on another opens that one"
+             (xwc-pump (lambda () (and lean4-hover--shown
+                                       (with-current-buffer " *lean4-hover*"
+                                         (string-search "inductive type" (buffer-string)))))
+                       15))
+  (lean4-hover-hide)
+  (set-mouse-pixel-position (selected-frame) 2 2))
+
 (defun xwc-run ()
   "Run the checks, write the report, and exit."
   (condition-case err
@@ -71,6 +132,7 @@
           (run-hooks 'post-command-hook)
           (xwc-check "Lean server connects" (xwc-wait #'eglot-current-server 60))
           (xwc-wait (lambda () (flymake-diagnostics)) 60)
+          (xwc-hover-checks)
           (lean4-itest--goto "exact hq")
           (lean4-infoview-open))
         (let* ((buf (lean4-infoview-xwidget-buffer))

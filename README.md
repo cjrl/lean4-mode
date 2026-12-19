@@ -28,7 +28,7 @@ Install one package and open a `.lean` file.
 | | |
 |---|---|
 | **The real infoview** | The same [`@leanprover/infoview`](https://www.npmjs.com/package/@leanprover/infoview) VS Code runs, inside Emacs: widgets, recursive hovers, goal diffs, "Try this", the trace explorer, pinning. It follows your theme and moves like any buffer. |
-| **Hovers** | Types and docstrings for anything, in the code and in the goal, nested as deep as you like. |
+| **Hovers** | Rest the mouse on a term, in the code or the goal: it lights up and its type and docs pop up, nested as deep as you like in the goal. |
 | **Sticky statements** | Scroll into a long proof and its whole statement stays pinned at the top, with breadcrumbs in the header line. |
 | **Fast completion** | Names and tactics from Lean's own server, `import` lines instantly, through `completion-at-point`, so company, corfu or the default UI all work. |
 | **Statements only** | Fold every proof away and read a file as its list of results. |
@@ -94,10 +94,16 @@ Emacs with `WEBKIT_DISABLE_DMABUF_RENDERER=1` to avoid it.
 
 ## Hovers
 
-Hover docs come from Lean through eldoc: the type and docstring of the name
-at point, in the echo area or any eldoc UI (the tour uses
+Rest the mouse on a term and, as in the infoview, the whole term lights
+up and a popup below it shows its signature, in Lean's colours, and its
+documentation. Move off the term, or press any key, and it goes; move into
+it to scroll or follow a link. `lean4-hover-popup` set to `point` (or
+`both`) shows it for the term at point too, after `lean4-hover-delay`.
+
+The same docs come through eldoc for the name at point, in the echo area
+or any eldoc UI (the tour uses
 [eldoc-box](https://github.com/casouri/eldoc-box)). In the infoview, `K`
-opens the same hover for any term in the goal, and hovers nest. `C-c C-k`
+opens the hover for any term in the goal, and hovers nest. `C-c C-k`
 shows how to type the symbol at point.
 
 ## Where am I
@@ -250,6 +256,8 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-send-changes-delay`        | `0.1`                 | seconds before edits reach Lean             |
 | `lean4-show-goals-accomplished`   | `t`                   | the ✓ fringe marks                          |
 | `lean4-show-file-progress`        | `both`                | `fringe`, `mode-line` or `nil` for progress |
+| `lean4-hover-popup`               | `mouse`               | `point`, `both` or `nil` for hover popups   |
+| `lean4-hover-delay`               | `0.5`                 | seconds before a hover popup appears        |
 | `lean4-file-progress-delay`       | `0.5`                 | seconds before the fringe bar appears       |
 
 </details>

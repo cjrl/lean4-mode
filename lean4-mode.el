@@ -56,6 +56,7 @@
 (require 'lean4-semantic)
 (require 'lean4-sticky)
 (require 'lean4-fold)
+(require 'lean4-hover)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -504,6 +505,7 @@ Invokes `lean4-mode-hook'."
   ;; diagnostics.
   (setq-local next-error-function 'flymake-goto-next-error)
   (when lean4-sticky (lean4-sticky-mode 1))
+  (when lean4-hover-popup (lean4-hover-mode 1))
   (add-to-invisibility-spec 'lean4-fold)
   ;; Marks and bars drawn before the mode ran again (`revert-buffer',
   ;; `normal-mode') would otherwise stay: their bookkeeping is reset.

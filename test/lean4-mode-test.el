@@ -1915,6 +1915,47 @@ so responses are delimited by their Content-Length."
       (should (= 1 (length (seq-filter (lambda (o) (overlay-get o 'lean4-goals-accomplished))
                                        (overlays-in (point-min) (point-max)))))))))
 
+;;;; Hover popups
+
+(defconst lean4-test-hover-markdown
+  "```lean\nNat.succ (n : Nat) : Nat\n```\n***\nThe successor of `n`.\n\nUsing `Nat.succ n` should usually be avoided in favor of `n + 1`, which is the [simp normal\nform](https://lean-lang.org/x).\n***\n*import Init.Prelude*"
+  "Lean's hover for `Nat.succ', shortened.")
+
+(ert-deftest lean4-test-hover-render ()
+  (let* ((text (lean4-hover-render lean4-test-hover-markdown 40))
+         (lines (split-string text "\n")))
+    (should (equal (car lines) "Nat.succ (n : Nat) : Nat"))
+    ;; Code has Lean's highlighting.
+    (let ((code (lean4-hover-render "```lean\nand_swap (p q : Prop) : q ∧ p\n```" 40)))
+      (should (memq 'font-lock-type-face
+                    (ensure-list (get-text-property (string-search "Prop" code) 'face code)))))
+    (should (string-prefix-p "────" (nth 1 lines)))
+    ;; Paragraphs are refilled, never inside a code span.
+    (should (cl-every (lambda (l) (<= (length l) 40)) lines))
+    (should (string-search "n + 1" text))
+    (should-not (string-match-p "n +$" text))
+    ;; Links open their URL; italics.
+    (let ((link (string-search "simp normal form" text)))
+      (should link)
+      (should (equal (get-text-property link 'help-echo text) "https://lean-lang.org/x")))
+    (should (eq (get-text-property (string-search "import" text) 'face text) 'italic))
+    (should (equal (car (last lines)) "import Init.Prelude"))))
+
+(ert-deftest lean4-test-hover-render-inline-code-terminates ()
+  "Highlighting code must not clobber the match data the renderer walks with."
+  (should (equal (substring-no-properties (lean4-hover--inline "a `n + 1` b `c` d"))
+                 "a n + 1 b c d")))
+
+(ert-deftest lean4-test-hover-render-drops-outer-rules ()
+  (should (equal (substring-no-properties (lean4-hover-render "***\nhello\n***" 40)) "hello"))
+  (should (equal (substring-no-properties (lean4-hover-render "a\n***\nb" 10))
+                 (concat "a\n" (make-string 10 ?─) "\nb"))))
+
+(ert-deftest lean4-test-hover-contents-string ()
+  (should (equal (lean4-hover--contents-string "x") "x"))
+  (should (equal (lean4-hover--contents-string '(:kind "markdown" :value "y")) "y"))
+  (should (equal (lean4-hover--contents-string ["a" (:value "b")]) "a\n\nb")))
+
 ;;;; Compilation
 
 (defun lean4-test-parse-compile-line (line)
