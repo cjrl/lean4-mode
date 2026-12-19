@@ -57,6 +57,10 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   Emacs 30.2 as well as the built-in Eglot.
 
 ### Fixed
+- A red (or orange) processing bar could stay in the fringe for good if
+  the major mode ran again while it was shown (`revert-buffer`,
+  `normal-mode`).  Bars are now found by a property, not a buffer-local
+  list.
 - The goal buffer could open a second RPC session when a refresh started
   while another was still connecting (Emacs runs timers while it waits).
 - A hovered or selected term in the infoview is readable under themes whose

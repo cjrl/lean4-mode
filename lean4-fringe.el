@@ -67,13 +67,14 @@
 
 (defvar-local lean4-fringe-data nil)
 
-(defvar-local lean4-fringe--overlays nil
-  "Progress overlays currently shown in this buffer.")
-
 (defun lean4-fringe-update-progress-overlays ()
   "Update processing bars in the current buffer."
-  (mapc #'delete-overlay lean4-fringe--overlays)
-  (setq lean4-fringe--overlays nil)
+  ;; Find the old bars by their property, not a buffer-local list: a
+  ;; list is wiped when the major mode runs again (`revert-buffer',
+  ;; `normal-mode'), and its bars would then stay forever.
+  (save-restriction
+    (widen)
+    (remove-overlays (point-min) (point-max) 'lean4-fringe t))
   (when lean4-show-file-progress
     (cl-loop
      for item across (vconcat lean4-fringe-data)
@@ -82,7 +83,7 @@
                          (append lean4-fringe-data nil)))
      do
      (let* ((ov (make-overlay (car reg) (cdr reg))))
-       (push ov lean4-fringe--overlays)
+       (overlay-put ov 'lean4-fringe t)
        (overlay-put ov 'face 'lean4-fringe-face)
        (overlay-put ov 'line-prefix
                     (propertize " " 'display

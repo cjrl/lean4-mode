@@ -1824,6 +1824,22 @@ so responses are delimited by their Content-Length."
       (lean4-fringe-update-progress-overlays)
       (should (= (length (overlays-in (point-min) (point-max))) 0)))))
 
+(ert-deftest lean4-test-fringe-overlays-cleared-after-locals-reset ()
+  "Bars drawn before the buffer's locals were reset are still cleared."
+  (with-temp-buffer
+    (insert "line 1\nline 2\nline 3\n")
+    (let ((lean4-show-file-progress t)
+          (range (list :start (list :line 0 :character 0)
+                       :end (list :line 3 :character 0))))
+      (setq lean4-fringe-data (vector (list :range range :kind 2)))
+      (lean4-fringe-update-progress-overlays)
+      (should (= (length (overlays-in (point-min) (point-max))) 1))
+      ;; As when the major mode runs again.
+      (kill-all-local-variables)
+      (setq lean4-fringe-data [])
+      (lean4-fringe-update-progress-overlays)
+      (should (= (length (overlays-in (point-min) (point-max))) 0)))))
+
 ;;;; Compilation
 
 (defun lean4-test-parse-compile-line (line)
