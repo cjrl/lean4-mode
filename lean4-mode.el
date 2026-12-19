@@ -491,6 +491,8 @@ Invokes `lean4-mode-hook'."
   ;; of the buffer we came from; see `lean4-adopt-file'.
   (setq-local eglot-extend-to-xref t)
   (setq-local indent-line-function 'lean4-indent-line)
+  (setq-local beginning-of-defun-function #'lean4-beginning-of-defun)
+  (setq-local end-of-defun-function #'lean4-end-of-defun)
   (setq-local indent-region-function #'lean4-indent-region)
   (when lean4-import-completion
     (add-hook 'completion-at-point-functions #'lean4-imports-completion-at-point -60 t)

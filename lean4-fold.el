@@ -232,5 +232,46 @@ Structures, classes and inductive types stay open; see
                    :open-rec lean4-fold-show
                    :close lean4-fold-hide))))
 
+;;;; Moving between declarations
+
+;; `beginning-of-defun' and `end-of-defun' move by declaration (theorem,
+;; lemma, def, instance, structure, ...; see
+;; `lean4-sticky-declaration-keywords'), landing on the keyword, past
+;; docstrings and attributes.  `C-M-a', `C-M-e', `mark-defun',
+;; `narrow-to-defun' and evil's `[[', `]]', `[]' and `][' use them.
+
+(defun lean4-fold--declarations ()
+  "Return the declarations of the buffer, in order, as `lean4-sticky-cmd's."
+  (cl-remove-if-not (lambda (cmd) (eq (lean4-sticky-cmd-kind cmd) 'declaration))
+                    (append (lean4-fold--index) nil)))
+
+(defun lean4-beginning-of-defun (&optional arg)
+  "Move back to the start of the ARGth declaration before point.
+With a negative ARG, move forward to the start of the -ARGth one after
+point.  Return non-nil if there was one; otherwise move to the edge
+of the buffer.  This is `beginning-of-defun-function' in Lean buffers.
+
+A declaration counts as before or after point by the start of its
+keyword's line, since `beginning-of-defun' leaves point there."
+  (let* ((arg (or arg 1))
+         (starts (mapcar #'lean4-sticky-cmd-start (lean4-fold--declarations)))
+         (bol (lambda (pos) (save-excursion (goto-char pos) (line-beginning-position))))
+         (target
+          (if (> arg 0)
+              (nth (1- arg)
+                   (nreverse (cl-remove-if-not
+                              (lambda (s) (< (funcall bol s) (point))) starts)))
+            (nth (1- (- arg))
+                 (cl-remove-if-not (lambda (s) (> (funcall bol s) (point))) starts)))))
+    (goto-char (or target (if (> arg 0) (point-min) (point-max))))
+    (and target t)))
+
+(defun lean4-end-of-defun ()
+  "Move to the end of the declaration at point, or else the next one.
+This is `end-of-defun-function' in Lean buffers."
+  (let ((cmd (cl-find-if (lambda (cmd) (> (lean4-sticky-cmd-end cmd) (point)))
+                         (lean4-fold--declarations))))
+    (goto-char (if cmd (lean4-sticky-cmd-end cmd) (point-max)))))
+
 (provide 'lean4-fold)
 ;;; lean4-fold.el ends here

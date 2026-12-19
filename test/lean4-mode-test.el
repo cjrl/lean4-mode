@@ -2422,5 +2422,66 @@ end
       (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov t)
       (should (overlay-get ov 'invisible)))))
 
+;;;; Moving between declarations
+
+(defconst lean4-test-defun-source
+  "import Mathlib
+
+namespace Foo
+
+/-- Doc of a. -/
+@[simp] theorem a : True := by
+  trivial
+
+lemma b (n : Nat) :
+    n = n := rfl
+
+variable (x : Nat)
+
+def c : Nat := 3
+
+end Foo
+")
+
+(defun lean4-test-defun-line ()
+  "Return the text of the line at point."
+  (buffer-substring-no-properties (line-beginning-position) (line-end-position)))
+
+(ert-deftest lean4-test-beginning-of-defun ()
+  (lean4-test-with-buffer lean4-test-defun-source
+    (let (lines)
+      (dotimes (_ 3) (should (beginning-of-defun)) (push (lean4-test-defun-line) lines))
+      (should (equal (nreverse lines)
+                     '("def c : Nat := 3" "lemma b (n : Nat) :"
+                       "@[simp] theorem a : True := by")))
+      (should-not (beginning-of-defun))
+      (should (bobp)))))
+
+(ert-deftest lean4-test-beginning-of-defun-forward ()
+  "A negative argument moves forward, and does not stick on a keyword line."
+  (lean4-test-with-buffer (concat "|" lean4-test-defun-source)
+    (let (lines)
+      (dotimes (_ 3) (beginning-of-defun -1) (push (lean4-test-defun-line) lines))
+      (should (equal (nreverse lines)
+                     '("@[simp] theorem a : True := by" "lemma b (n : Nat) :"
+                       "def c : Nat := 3"))))))
+
+(ert-deftest lean4-test-end-of-defun ()
+  "`end-of-defun' skips namespaces and variables, and stops after the proof."
+  (lean4-test-with-buffer (concat "|" lean4-test-defun-source)
+    (let (lines)
+      (dotimes (_ 3) (end-of-defun) (forward-line -1) (push (lean4-test-defun-line) lines)
+               (forward-line 1))
+      (should (equal (nreverse lines) '("  trivial" "    n = n := rfl" "def c : Nat := 3"))))))
+
+(ert-deftest lean4-test-mark-defun ()
+  "`mark-defun' marks the whole declaration, docstring included."
+  (lean4-test-with-buffer lean4-test-defun-source
+    (goto-char (point-min))
+    (search-forward "trivial")
+    (mark-defun)
+    (should (equal (string-trim (buffer-substring-no-properties (region-beginning) (region-end)))
+                   "/-- Doc of a. -/\n@[simp] theorem a : True := by\n  trivial"))))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here

@@ -115,8 +115,13 @@ statements keep their first lines and their conclusion. Click the band to
 jump there. The header line shows breadcrumbs such as
 `LatinSquare › Nonvacuous › instance n_nonempty`.
 
-Both come from a local scan of the file, so they need no server and keep up
-as you type (about 2 ms per Mathlib file).
+`C-M-a` and `C-M-e` move to the start and end of declarations (theorems,
+lemmas, defs, instances, structures, …), skipping namespaces, variables and
+the like, and so do evil's `[[` `]]` `[]` `][`; `C-M-h` marks one, docstring
+included.
+
+All of these come from a local scan of the file, so they need no server and
+keep up as you type (about 2 ms per Mathlib file).
 
 ## Completion
 
@@ -225,6 +230,7 @@ in `*Completions*` and the echo area. Optionally:
 | `C-c C-b` | `lake build`                                   |
 | `C-c C-r` | restart Lean                                   |
 | `C-c C-d` | re-elaborate the file and its imports          |
+| `C-M-a` `C-M-e` | previous / next declaration (evil: `[[` `]]`) |
 
 Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 

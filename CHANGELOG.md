@@ -10,6 +10,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- `C-M-a`/`C-M-e` (`beginning-of-defun`/`end-of-defun`) move between
+  declarations (theorem, lemma, def, instance, ...), so evil's `[[`, `]]`,
+  `[]` and `][` do too, and `C-M-h` marks a declaration with its docstring.
 - Hover popups in the code, as in the infoview: rest the mouse on a term
   and the whole term is highlighted while a popup below it shows its
   signature (with Lean's highlighting) and documentation, in your theme's
