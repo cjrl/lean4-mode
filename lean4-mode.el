@@ -56,6 +56,7 @@
 (require 'lean4-semantic)
 (require 'lean4-sticky)
 (require 'lean4-fold)
+(require 'lean4-docstring)
 (require 'lean4-hover)
 
 ;; Silence byte-compiler
@@ -85,6 +86,7 @@ This function restarts the server subprocess for the current
 file, recompiling, and reloading all imports."
   (interactive)
   (when eglot--managed-mode
+    (lean4-docstring--close-scratch (eglot-current-server))
     (eglot--signal-textDocument/didClose)
     (eglot--signal-textDocument/didOpen)))
 
@@ -739,7 +741,8 @@ a file elaborates, instead of the whole (growing) set every time."
   "Handle notification $/lean/fileProgress from SERVER.
 PROCESSING lists the ranges of TEXTDOCUMENT still being elaborated."
   (eglot--dbind ((VersionedTextDocumentIdentifier) uri) textDocument
-    (lean4-fringe-update server processing uri)))
+    (unless (lean4-docstring-scratch-uri-p uri)
+      (lean4-fringe-update server processing uri))))
 
 ;; We call `lean4-info-buffer-refresh' and `flymake-start' from a timer
 ;; to reduce nesting of synchronous json requests, with a (short) nonzero
@@ -789,20 +792,23 @@ marks, together with stale-imports reports.  Eglot then gets the full
 set of visible diagnostics, and a refresh of Flymake, the info buffer
 and the marks is scheduled.  METHOD, URI, DIAGNOSTICS and the other
 ARGS are the notification's."
-  (let* ((incremental (eq isIncremental t))
-         (buffers (lean4-uri-buffers server uri))
-         (shown nil))
-    (if buffers
-        (dolist (buf buffers)
-          (with-current-buffer buf
-            (setq shown (lean4-markers-accumulate diagnostics incremental version))
-            (when (featurep 'lean4-infoview)
-              (lean4-infoview-forward-diagnostics server uri lean4-markers--version
-                                                  lean4-markers--raw))))
-      (setq shown (car (lean4-markers-split-diagnostics diagnostics))))
-    (apply #'cl-call-next-method server method
-           (plist-put (copy-sequence args) :diagnostics shown)))
-  (lean4--schedule-diagnostics server uri))
+  (if (lean4-docstring-scratch-uri-p uri)
+      ;; Full of errors, which are nobody's business.
+      (lean4-docstring-scratch-diagnostics server diagnostics)
+    (let* ((incremental (eq isIncremental t))
+           (buffers (lean4-uri-buffers server uri))
+           (shown nil))
+      (if buffers
+          (dolist (buf buffers)
+            (with-current-buffer buf
+              (setq shown (lean4-markers-accumulate diagnostics incremental version))
+              (when (featurep 'lean4-infoview)
+                (lean4-infoview-forward-diagnostics server uri lean4-markers--version
+                                                    lean4-markers--raw))))
+        (setq shown (car (lean4-markers-split-diagnostics diagnostics))))
+      (apply #'cl-call-next-method server method
+             (plist-put (copy-sequence args) :diagnostics shown)))
+    (lean4--schedule-diagnostics server uri)))
 
 (cl-defmethod eglot-register-capability ((_server lean4-eglot-lsp-server)
                                          (_method (eql workspace/didChangeWatchedFiles))

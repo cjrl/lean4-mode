@@ -39,6 +39,7 @@ example : True := by
 example (a b : Nat) (h : a = b) : b = a := by
   exact?
 
+/-- Not `Nat.succ`: gives `x` back. -/
 def idish (x : α) : α := x
 
 theorem swap_again (p q : Prop) (hp : p) (hq : q) : q ∧ p :=
@@ -537,6 +538,173 @@ differ between versions (`eglot-error', `refactor-error', ...)."
          (and buf (with-current-buffer buf
                     (string-match-p "swap_again" (buffer-string))))))
      "the callers of and_swap")))
+
+(defconst lean4-itest-docstring-source "\
+/-
+Copyright: `Nat.succ`
+-/
+import Demo.Helper
+
+/-! Module doc about `Nat.pred`, `Foo.Bar.baz` and prose. -/
+
+open List in
+/-- About `zipWith`. -/
+theorem opened : True := trivial
+
+namespace Foo
+
+/-- The number `n`, by `Nat.succ` or `succ n`; `helper`, `gone`,
+`omega`, `Bar.baz`, `Prop` and `inside`. -/
+theorem first (n : Nat) (hn : n = n) : n = n := hn
+
+namespace Bar
+/-- Its own `baz`; not `map` or `x + y`. -/
+def baz : Nat := 1
+end Bar
+
+structure Point where
+  /-- Unlike `yCoord`. -/
+  xCoord : Nat
+  yCoord : Nat
+
+/-- Compare `yCoord` in `p.xCoord`. -/
+def far (p : Point) : Nat := p.xCoord
+def use (q : Point) := Point.yCoord q
+#print Foo.Point.yCoord
+
+open List
+/-- Now `map` is known. -/
+def later := 1
+end Foo
+"
+  "A file with docstrings about all sorts of names.")
+
+(defun lean4-itest--elaborated-p ()
+  "Return non-nil once Lean has answered for the end of the buffer."
+  (let ((params (save-excursion (goto-char (point-max)) (eglot--TextDocumentPositionParams))))
+    (jsonrpc-request (eglot-current-server) :textDocument/hover params :timeout 60)
+    t))
+
+(defun lean4-itest--docstring-hover (before name)
+  "Return the start of the hover for the first NAME after BEFORE, or `none'."
+  (goto-char (point-min))
+  (search-forward before)
+  (search-forward name)
+  (let ((pos (1- (point))) (buffer (current-buffer)) (answer nil))
+    (lean4-docstring-hover (eglot-current-server) pos
+                           (lambda (result region)
+                             (setq answer (if result
+                                              (list (lean4-docstring--value result)
+                                                    (with-current-buffer buffer
+                                                      (buffer-substring-no-properties
+                                                       (car region) (cdr region))))
+                                            '(none)))))
+    (lean4-itest--wait-until (lambda () answer) (format "the hover of %s" name))
+    (if (cdr answer)
+        (progn (should (equal (cadr answer) (string-trim name "`" "`")))
+               (car answer))
+      'none)))
+
+(defmacro lean4-itest-with-docstrings (source &rest body)
+  "Visit a file of the test project with SOURCE and run BODY there."
+  (declare (indent 1) (debug (form body)))
+  `(lean4-itest-with-demo
+     (let ((file (expand-file-name "Demo/Docs.lean" (lean4-itest--project))))
+       (with-temp-file file (insert ,source))
+       (let ((buf (find-file-noselect file)))
+         (unwind-protect
+             (with-current-buffer buf
+               (set-window-buffer (selected-window) buf)
+               (run-hooks 'post-command-hook)
+               (lean4-itest--wait-until (lambda () (bound-and-true-p eglot--managed-mode))
+                                        "Eglot managing the file")
+               ;; The first time, Lean builds the imports.
+               (lean4-itest--wait-until
+                (lambda () (lean4-itest--elaborated-p)) "elaboration")
+               ,@body)
+           (kill-buffer buf))))))
+
+(ert-deftest lean4-itest-docstring-hover ()
+  (lean4-itest-with-docstrings lean4-itest-docstring-source
+    (cl-flet ((is (before name regexp)
+                (let ((value (lean4-itest--docstring-hover before name)))
+                  (ert-info ((format "%s after %S" name before))
+                    (should (stringp value))
+                    (should (string-match-p regexp value)))))
+              (none (before name)
+                (should (eq 'none (lean4-itest--docstring-hover before name)))))
+      ;; Parameters of the documented theorem.
+      (is "The number" "`n" "\\````lean\nn : Nat")
+      (is "`succ" "n" "\\````lean\nn : Nat")
+      ;; Constants of the library and of an import, with their docs.
+      (is "by" "Nat.succ" "\\````lean\nNat.succ (n : Nat) : Nat\n```\n\\*\\*\\*\nThe successor")
+      (is "`; " "`helper" "\\````lean\nhelper : Nat")
+      (is "" "Nat.pred" "\\````lean\nNat.pred")
+      (is "`x + y" "yCoord" "Foo.Point.yCoord")
+      (is "Compare" "yCoord" "Foo.Point.yCoord")
+      (is "" "omega" "omega")
+      (is "" "Prop" "universe of propositions")
+      ;; Declarations of this file, through the namespaces.
+      (is "" "Foo.Bar.baz" "\\````lean\nFoo.Bar.baz : Nat")
+      (is "`omega`" "Bar.baz" "Foo.Bar.baz : Nat")
+      (is "Its own" "baz" "Foo.Bar.baz : Nat")
+      ;; `open' counts where it is in force.
+      (is "About" "zipWith" "List.zipWith")
+      (none "not" "map")
+      (is "Now" "map" "\\````lean\nList.map")
+      ;; Nothing for what is no name.
+      (none "" "gone")
+      (none "" "inside")
+      (none "not `map` or" "x")
+      (none "" "prose"))
+    ;; The lookups leave nothing behind.
+    (should-not (seq-some (lambda (d) (string-match-p "docstring-lookup" (format "%S" d)))
+                          flymake-list-only-diagnostics))
+    (should-not (directory-files-recursively (lean4-itest--project) "docstring-lookup"))
+    (lean4-docstring--close-scratch (eglot-current-server))
+    (should-not (gethash (eglot-current-server) lean4-docstring--scratches))))
+
+(ert-deftest lean4-itest-docstring-hover-verso ()
+  (lean4-itest-with-docstrings "\
+set_option doc.verso true
+/-- With roles: {name}`Nat.succ` and {name}`gone`. Without: `Nat.pred`, `m`, `omega`, `nope`. -/
+def verso (m : Nat) : Nat := m
+"
+    (should (string-match-p "Nat.succ" (lean4-itest--docstring-hover "" "Nat.succ")))
+    (should (string-match-p "Nat.pred" (lean4-itest--docstring-hover "" "Nat.pred")))
+    (should (string-match-p "m : Nat" (lean4-itest--docstring-hover "" "`m")))
+    (should (string-match-p "omega" (lean4-itest--docstring-hover "" "omega")))
+    (should (eq 'none (lean4-itest--docstring-hover "" "gone")))
+    (should (eq 'none (lean4-itest--docstring-hover "" "nope")))
+    (should (eq 'none (lean4-itest--docstring-hover "" "Without")))))
+
+(ert-deftest lean4-itest-docstring-hover-imports-built-later ()
+  "A lookup that failed for want of the imports works once they are built."
+  (lean4-itest-with-docstrings "import Demo.Late\n\n/-- See `late`. -/\ndef x := 1\n"
+    (should (eq 'none (lean4-itest--docstring-hover "" "`late")))
+    (with-temp-file (expand-file-name "Demo/Late.lean" (lean4-itest--project))
+      (insert "def late : Nat := 1\n"))
+    (let ((default-directory (lean4-itest--project)))
+      (call-process "lake" nil nil nil "build" "Demo.Late"))
+    (should (progn (sit-for 0.5) (string-match-p "late : Nat" (lean4-itest--docstring-hover "" "`late"))))))
+
+(ert-deftest lean4-itest-docstring-eldoc ()
+  "Eldoc shows the same in docstrings, and Lean's own hover elsewhere."
+  (lean4-itest-with-docstrings lean4-itest-docstring-source
+    (cl-flet ((eldoc (before name)
+                (goto-char (point-min))
+                (search-forward before)
+                (search-forward name)
+                (backward-char)
+                (let ((answer 'waiting))
+                  (when (eglot-hover-eldoc-function (lambda (s &rest _) (setq answer (list s))))
+                    (lean4-itest--wait-until (lambda () (consp answer)) "eldoc")
+                    (car answer)))))
+      (should (string-match-p "The successor" (eldoc "by" "Nat.succ")))
+      (should-not (eldoc "" "prose"))
+      (should-not (eldoc "" "gone"))
+      (should (string-match-p "True" (eldoc "opened : " "True"))))))
+
 
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here

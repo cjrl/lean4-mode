@@ -29,6 +29,9 @@
 ;; point rests there.  The popup is a child frame, so it needs a
 ;; graphical display.
 ;;
+;; Names in backticks in a docstring are looked up too; see
+;; lean4-docstring.el.
+;;
 ;; See "Watching the mouse" below for how the mouse is followed
 ;; without disturbing other modes or the infoview.
 
@@ -37,6 +40,7 @@
 (require 'cl-lib)
 (require 'eglot)
 (require 'jsonrpc)
+(require 'lean4-docstring)
 (require 'lean4-syntax)
 (require 'lean4-util)
 
@@ -372,6 +376,38 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
          (mapconcat (lambda (c) (if (stringp c) c (plist-get c :value))) contents "\n\n"))
         (t "")))
 
+;; Lean says nothing useful about the names in a docstring: those are
+;; looked up by `lean4-docstring-hover'.
+
+(defun lean4-hover--ask (server pos callback)
+  "Ask SERVER for the hover at POS of this buffer.
+CALLBACK is called with the LSP hover and the region (BEG . END) it is
+about, unless there is none."
+  (if (and lean4-docstring-lookup (lean4-docstring-bounds pos))
+      (lean4-docstring-hover server pos
+                             (lambda (result region)
+                               (when result (funcall callback result region))))
+    (let ((buffer (current-buffer)))
+      (jsonrpc-async-request
+       server :textDocument/hover
+       (save-excursion (goto-char pos) (eglot--TextDocumentPositionParams))
+       :success-fn
+       (lambda (result)
+         (when (and result (buffer-live-p buffer))
+           (let ((range (plist-get result :range)))
+             (funcall callback result
+                      (and range (with-current-buffer buffer
+                                   (car (lean4-lsp-ranges-to-regions (list range)))))))))
+       :error-fn #'ignore
+       :timeout-fn #'ignore))))
+
+(defun lean4-hover--still-there-p (source window pos)
+  "Return non-nil if SOURCE has not left POS in WINDOW since it asked."
+  (pcase source
+    ('mouse (pcase lean4-hover--resting
+              (`(,w ,beg ,end ,_) (and (eq w window) (<= beg pos) (<= pos end)))))
+    (_ (and (eq window (selected-window)) (= pos (window-point window))))))
+
 (defun lean4-hover--request (source window pos)
   "Ask Lean about POS in WINDOW's buffer and show the answer, for SOURCE."
   (let ((buffer (window-buffer window))
@@ -380,20 +416,15 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
       (when-let* ((server (eglot-current-server)))
         (when (fboundp 'eglot--signal-textDocument/didChange)
           (eglot--signal-textDocument/didChange))
-        (jsonrpc-async-request
-         server :textDocument/hover
-         (save-excursion (goto-char pos) (eglot--TextDocumentPositionParams))
-         :success-fn
-         (lambda (result)
+        (lean4-hover--ask
+         server pos
+         (lambda (result region)
            (when (and (= generation lean4-hover--generation)
                       (window-live-p window)
                       (eq (window-buffer window) buffer)
-                      result)
+                      (lean4-hover--still-there-p source window pos))
              (let* ((markdown (string-trim (lean4-hover--contents-string
                                             (plist-get result :contents))))
-                    (range (plist-get result :range))
-                    (region (and range (with-current-buffer buffer
-                                         (car (lean4-lsp-ranges-to-regions (list range))))))
                     (beg (or (car region) pos))
                     (end (max (or (cdr region) (1+ pos)) (1+ beg))))
                (unless (string-empty-p markdown)
@@ -401,9 +432,7 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
                    (lean4-hover--show
                     source window beg end
                     (lean4-hover-render markdown (min lean4-hover-max-width
-                                                      (max 20 (- (window-width window) 4))))))))))
-         :error-fn #'ignore
-         :timeout-fn #'ignore)))))
+                                                      (max 20 (- (window-width window) 4)))))))))))))))
 
 ;;;; Watching the mouse and point
 

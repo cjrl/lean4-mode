@@ -1956,6 +1956,59 @@ so responses are delimited by their Content-Length."
   (should (equal (lean4-hover--contents-string '(:kind "markdown" :value "y")) "y"))
   (should (equal (lean4-hover--contents-string ["a" (:value "b")]) "a\n\nb")))
 
+;;;; Names in docstrings
+
+(defun lean4-test-docstring-name (text)
+  "Return the name looked up at the `|' in the Lean TEXT, or nil."
+  (with-temp-buffer
+    (delay-mode-hooks (lean4-mode))
+    (insert text)
+    (goto-char (point-min))
+    (search-forward "|")
+    (delete-char -1)
+    (let* ((bounds (lean4-docstring-bounds (point)))
+           (span (and bounds (lean4-docstring--span (point) bounds)))
+           (name (and span (lean4-docstring--name (point) span))))
+      (and name (buffer-substring-no-properties (car name) (cdr name))))))
+
+(ert-deftest lean4-test-docstring-name ()
+  (dolist (case '(("/-- See `Nat.s|ucc`. -/" . "Nat.succ")
+                  ("/-- See `|Nat.succ`. -/" . "Nat.succ")
+                  ("/-! See `f x|₁ y'` -/" . "x₁")
+                  ("/-- `a` and `b|b` -/" . "bb")
+                  ("/-- {name}``Foo.b|ar!`` -/" . "Foo.bar!")
+                  ("/-- `.sy|mm` -/" . "symm")
+                  ("/-- ```\nfoo\n\nba|r\n``` -/" . "bar")
+                  ;; Not names, not code, not docstrings.
+                  ("/-- `a` an|d `b` -/")
+                  ("/-- `x |+ y` -/")
+                  ("/-- `1|2` -/")
+                  ("/-- stray ` tick\n\nfo|o ` -/")
+                  ("/- `fo|o` -/")
+                  ("-- `fo|o`")
+                  ("def f|oo := 1")))
+    (should (equal (cons (car case) (lean4-test-docstring-name (car case)))
+                   (cons (car case) (cdr case))))))
+
+(ert-deftest lean4-test-docstring-context ()
+  (with-temp-buffer
+    (delay-mode-hooks (lean4-mode))
+    (insert "/-\nCopyright\n-/\nmodule\n\npublic import A.B\nimport C\n\n"
+            "namespace Old\nopen Gone\nend Old\nopen X Y\nopen scoped Z\n"
+            "namespace Foo.Bar\nsection\nopen W in\n/-- Doc `a`. -/\ntheorem t : True := trivial\n")
+    (should (equal (save-excursion (lean4-docstring--header))
+                   "module\npublic import A.B\nimport C\n"))
+    (search-backward "`a`")
+    (let ((context (lean4-docstring--context (point))))
+      (should (equal (plist-get context :namespace) "Foo.Bar"))
+      (should (equal (lean4-sticky-cmd-name (plist-get context :command)) "t"))
+      (should (equal (sort (copy-sequence (plist-get context :opens)) #'string<) '("W" "X" "Y")))
+      (should (equal (plist-get context :replay)
+                     (concat "namespace Old\nend Old\nnamespace Foo.Bar\nend Foo.Bar\n"
+                             "open X Y\nopen scoped Z\nnamespace Foo.Bar\nsection\nopen W\n")))
+      (should (equal (seq-take (lean4-docstring--candidates "a" context) 3)
+                     '("Foo.Bar.a" "Foo.a" "a"))))))
+
 ;;;; Compilation
 
 (defun lean4-test-parse-compile-line (line)

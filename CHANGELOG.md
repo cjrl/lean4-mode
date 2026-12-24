@@ -10,6 +10,14 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- Hovering a name in backticks in a docstring, with the mouse or through
+  eldoc, shows its signature and documentation, as hovering it in code
+  does, instead of what a docstring is (`lean4-docstring.el`). It knows
+  parameters, constants (through namespaces and `open`s) and tactics, in
+  plain and Verso docstrings, and shows nothing for the rest. The first
+  lookup starts a second Lean process with the file's imports, closed
+  after `lean4-docstring-idle-time` (5 minutes); `lean4-docstring-lookup`
+  turns it off.
 - `C-M-a`/`C-M-e` (`beginning-of-defun`/`end-of-defun`) move between
   declarations (theorem, lemma, def, instance, ...), so evil's `[[`, `]]`,
   `[]` and `][` do too, and `C-M-h` marks a declaration with its docstring.

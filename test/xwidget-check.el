@@ -117,6 +117,21 @@ window manager) is pending; that input is dropped."
                                        (with-current-buffer " *lean4-hover*"
                                          (string-search "inductive type" (buffer-string)))))
                        15))
+  (xwc-mouse-to "/-- Not `Nat.succ`" 13)
+  (xwc-check "a name in a docstring gets its own popup"
+             (xwc-pump (lambda () (and lean4-hover--shown
+                                       (with-current-buffer " *lean4-hover*"
+                                         (string-prefix-p "Nat.succ (n : Nat) : Nat"
+                                                          (buffer-string)))))
+                       15))
+  (xwc-check "and is highlighted without its backticks"
+             (equal (buffer-substring-no-properties (overlay-start lean4-hover--overlay)
+                                                    (overlay-end lean4-hover--overlay))
+                    "Nat.succ"))
+  (lean4-hover-hide)
+  (xwc-mouse-to "gives `x`" 1)
+  (xwc-check "the docstring's prose gets none"
+             (not (xwc-pump (lambda () lean4-hover--shown) 2)))
   (lean4-hover-hide)
   (set-mouse-pixel-position (selected-frame) 2 2))
 
