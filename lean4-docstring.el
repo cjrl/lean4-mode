@@ -152,8 +152,8 @@ not count."
 (defun lean4-docstring--namespace (scopes)
   "Return the namespace that SCOPES (innermost first) amount to, or \"\"."
   (apply #'lean4-docstring--join
-         (mapcar #'cadr (cl-remove 'namespace (reverse scopes)
-                                   :key #'car :test-not #'eq))))
+         (mapcar #'cadr (seq-filter (lambda (scope) (eq (car scope) 'namespace))
+                                    (reverse scopes)))))
 
 (defun lean4-docstring--context (pos)
   "Return where the docstring at POS is, as a plist.
@@ -161,7 +161,7 @@ not count."
 namespace, :opens the opened namespaces, and :replay the Lean commands
 that set up the same namespaces and `open's in an empty file."
   (let* ((cmds (append (lean4-fold--index) nil))
-         (tail (cl-member-if (lambda (cmd) (> (lean4-sticky-cmd-end cmd) pos)) cmds))
+         (tail (seq-drop-while (lambda (cmd) (<= (lean4-sticky-cmd-end cmd) pos)) cmds))
          (before (butlast cmds (length tail)))
          (last (car (last before)))
          (scopes (and last (lean4-sticky-cmd-scopes last)))
@@ -182,7 +182,9 @@ that set up the same namespaces and `open's in an empty file."
                   (in (string-match "[ \t\n]+in\\'" text)))
              (when in (setq text (substring text 0 in)))
              ;; `open ... in' is for the next command only.
-             (when (and (if in (eq cmd last) (cl-tailp its scopes))
+             (when (and (if in (eq cmd last)
+                          ;; In a scope that is still open.
+                          (or (null its) (memq (car its) scopes)))
                         (not (string-match-p "[ \t\n]in[ \t\n]\\|--\\|/-" text)))
                (push text replay)
                (unless (string-match-p "\\`open[ \t\n]+scoped\\_>\\|[(]\\|\\_<\\(?:hiding\\|renaming\\)\\_>"
@@ -256,7 +258,7 @@ CALLBACK gets the result, or nil if there is none or the request fails."
    :timeout 60))
 
 (defun lean4-docstring--ask-here (server pos callback)
-  "Ask SERVER for the hover at POS of this buffer; see `lean4-docstring--ask'."
+  "Ask SERVER for the hover at POS of this buffer, and call CALLBACK with it."
   (let* ((params (save-excursion (goto-char pos) (eglot--TextDocumentPositionParams)))
          (position (plist-get params :position)))
     (lean4-docstring--ask server (plist-get (plist-get params :textDocument) :uri)
@@ -270,7 +272,7 @@ CALLBACK gets the result, or nil if there is none or the request fails."
                   (lean4-docstring--value result)))
 
 (defun lean4-docstring--term-p (result)
-  "Return non-nil if the hover RESULT has a signature or type that makes sense."
+  "Return non-nil if the hover RESULT has a finished signature or type."
   (let ((value (lean4-docstring--value result)))
     (and (string-prefix-p "```lean" value)
          ;; `?m.1' is Lean's guess at the type of something unfinished.
@@ -429,21 +431,22 @@ replaces the document's text."
 
 ;;;; Looking up
 
-(defun lean4-docstring--try (steps callback)
-  "Run STEPS in order until one has an answer, and call CALLBACK with it.
-Each step is a function of one argument, a function to call with its
-answer or nil.  CALLBACK gets nil if no step has one."
-  (if (null steps)
+(defun lean4-docstring--try (lookups callback)
+  "Call CALLBACK with the first answer that any function in LOOKUPS gives.
+Each lookup is a function of one argument, a function to call with its
+answer or nil.  CALLBACK gets nil if none has one."
+  (if (null lookups)
       (funcall callback nil)
-    (funcall (car steps)
+    (funcall (car lookups)
              (lambda (result)
                (if result
                    (funcall callback result)
-                 (lean4-docstring--try (cdr steps) callback))))))
+                 (lean4-docstring--try (cdr lookups) callback))))))
 
 (defun lean4-docstring--ask-occurrences (server buffer positions pred)
-  "Return steps asking SERVER about POSITIONS in BUFFER.
-An answer counts if PRED, called with it, returns non-nil."
+  "Return functions that ask SERVER about POSITIONS in BUFFER.
+They are for `lean4-docstring--try'.  An answer counts if PRED, called
+with it, returns non-nil."
   (mapcar (lambda (pos)
             (lambda (answer)
               (if (not (buffer-live-p buffer))
