@@ -1995,17 +1995,24 @@ compiling, which left the goal buffer empty."
                   ("/-- `a` and `b|b` -/" . "bb")
                   ("/-- {name}``Foo.b|ar!`` -/" . "Foo.bar!")
                   ("/-- `.sy|mm` -/" . "symm")
+                  ("/-- `|sᶜ` -/" . "s")
+                  ("/-- `|αᵐᵒᵖ` -/" . "α")
                   ("/-- ```\nfoo\n\nba|r\n``` -/" . "bar")
-                  ;; Not names, not code, not docstrings.
+                  ("/- `fo|o` -/" . "foo")
+                  ("def x := 1 -- `fo|o`" . "foo")
+                  ;; Not names, not code, not comments.
                   ("/-- `a` an|d `b` -/")
                   ("/-- `x |+ y` -/")
                   ("/-- `1|2` -/")
                   ("/-- stray ` tick\n\nfo|o ` -/")
-                  ("/- `fo|o` -/")
-                  ("-- `fo|o`")
+                  ("/- fo|o -/")
                   ("def f|oo := 1")))
     (should (equal (cons (car case) (lean4-test-docstring-name (car case)))
                    (cons (car case) (cdr case))))))
+
+(ert-deftest lean4-test-docstring-nearest ()
+  (should (equal (lean4-docstring--nearest 5 '(10 20 30 40)) '(10 20 30)))
+  (should (equal (lean4-docstring--nearest 35 '(10 20 30 40 50)) '(30 20 40))))
 
 (ert-deftest lean4-test-docstring-context ()
   (with-temp-buffer

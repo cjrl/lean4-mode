@@ -1,4 +1,4 @@
-;;; lean4-docstring.el --- Look up the code in Lean docstrings -*- lexical-binding: t -*-
+;;; lean4-docstring.el --- Look up the code in Lean comments -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: Apache-2.0
 
@@ -43,6 +43,10 @@
 ;;
 ;; When all fail (a variable, prose, a name that no longer exists),
 ;; nothing is shown.
+;;
+;; Ordinary comments, about which Lean says nothing at all, work the same
+;; way.  Going to a definition (M-., evil's gd) finds the name as above
+;; and asks Lean where what is there is defined.
 
 ;;; Code:
 
@@ -53,10 +57,15 @@
 (require 'lean4-fold)
 (require 'lean4-sticky)
 (require 'lean4-syntax)
+(require 'xref)
+
+(declare-function lean4-adopt-file "lean4-mode")
 
 (defcustom lean4-docstring-lookup t
-  "Whether hovering a name in backticks in a docstring looks it up.
-If nil, hovers in docstrings show what Lean says about the docstring."
+  "Whether to look up names in backticks in docstrings and comments.
+Hovering one then shows its type and documentation, and going to its
+definition works.  If nil, hovers in docstrings show what Lean says
+about the docstring."
   :group 'lean4
   :type 'boolean)
 
@@ -69,14 +78,13 @@ It has a Lean process of its own, which holds the file's imports."
 ;;;; What is at a position
 
 (defun lean4-docstring-bounds (pos)
-  "Return (BEG . END) of the docstring or module docstring around POS, or nil."
+  "Return (BEG . END) of the docstring or other comment around POS, or nil."
   (save-excursion
     (let* ((ppss (syntax-ppss pos))
            (beg (and (nth 4 ppss) (nth 8 ppss))))
       (when beg
         (goto-char beg)
-        (when (looking-at-p "/-[-!]")
-          (cons beg (if (forward-comment 1) (point) (point-max))))))))
+        (cons beg (if (forward-comment 1) (point) (point-max)))))))
 
 (defun lean4-docstring--span (pos bounds)
   "Return (BEG . END) of the code in backticks around POS, or nil.
@@ -103,6 +111,9 @@ with; inline code does not go past a blank line."
 (defconst lean4-docstring--name-chars "[:alnum:]_'!?.«»₀-₉ₐ-ₜᵢ-ᵪ"
   "The characters of Lean's names, for `skip-chars-forward'.")
 
+(defconst lean4-docstring--superscripts "ʰ-ʸᴬ-ᵡᶜ-ᶿⁱⁿ"
+  "Letters to Emacs that end a name in Lean, as in the complement `sᶜ'.")
+
 (defun lean4-docstring--name (pos span)
   "Return (BEG . END) of the Lean name around POS within SPAN, or nil."
   (save-excursion
@@ -111,6 +122,9 @@ with; inline code does not go past a blank line."
     (skip-chars-forward "." pos)
     (let ((beg (point)))
       (skip-chars-forward lean4-docstring--name-chars (cdr span))
+      (let ((end (point)))
+        (goto-char beg)
+        (skip-chars-forward (concat "^" lean4-docstring--superscripts) end))
       (skip-chars-backward "." beg)
       (when (and (<= beg pos) (< pos (point))
                  (not (memq (get-char-code-property (char-after beg) 'general-category)
@@ -127,8 +141,13 @@ with; inline code does not go past a blank line."
 
 ;;;; Names in the file
 
+(defun lean4-docstring--last-component (name)
+  "Return the index in NAME of its last component."
+  (if (string-match "\\.[^.]*\\'" name) (1+ (match-beginning 0)) 0))
+
 (defun lean4-docstring--occurrences (name beg end limit)
   "Return up to LIMIT positions of NAME in the code between BEG and END.
+They are where its last component starts.
 Occurrences in comments and strings, or as part of a longer name, do
 not count."
   (save-excursion
@@ -138,12 +157,23 @@ not count."
           found)
       (while (and (< (length found) limit) (search-forward name end t))
         (let ((start (match-beginning 0)))
-          (unless (or (looking-at-p (concat "[.]?" (string-replace "." "" chars)))
+          (unless (or (and (looking-at-p (concat "[.]?" (string-replace "." "" chars)))
+                           (not (looking-at-p (concat "[" lean4-docstring--superscripts "]"))))
                       (and (> start (point-min))
                            (string-match-p chars (string (char-before start))))
                       (nth 8 (save-excursion (syntax-ppss start))))
-            (push start found))))
+            ;; In `f.map' Lean takes the start to be about `f'.
+            (push (+ start (lean4-docstring--last-component name)) found))))
       (nreverse found))))
+
+(defun lean4-docstring--nearest (pos positions)
+  "Return the first three of POSITIONS to try for a name in a comment at POS.
+Before the code, as in a docstring, those are the first ones; within it,
+the last ones before the comment, where the same variables are in scope,
+and then the next ones."
+  (let ((before (seq-filter (lambda (p) (< p pos)) positions))
+        (after (seq-filter (lambda (p) (> p pos)) positions)))
+    (seq-take (append (seq-take (reverse before) 2) after) 3)))
 
 (defun lean4-docstring--join (&rest names)
   "Join the non-empty NAMES with dots."
@@ -192,8 +222,13 @@ that set up the same namespaces and `open's in an empty file."
                  (setq opens (append (cdr (split-string text)) opens)))))))))
     (list :command
           ;; A docstring or attribute on lines of its own is a command to
-          ;; the index, with nothing in it: the declaration follows.
-          (cl-find-if (lambda (cmd) (< (lean4-sticky-cmd-start cmd) (lean4-sticky-cmd-end cmd)))
+          ;; the index, with nothing in it: the declaration follows.  So is
+          ;; a comment, which is all there is in it.
+          (cl-find-if (lambda (cmd)
+                        (and (< (lean4-sticky-cmd-start cmd) (lean4-sticky-cmd-end cmd))
+                             (not (save-excursion
+                                    (goto-char (lean4-sticky-cmd-start cmd))
+                                    (looking-at-p "--\\|/-")))))
                       tail)
           :namespace (lean4-docstring--namespace scopes)
           :opens opens
@@ -247,15 +282,77 @@ that set up the same namespaces and `open's in an empty file."
 
 (defun lean4-docstring--ask (server uri line character callback)
   "Ask SERVER for the hover at LINE and CHARACTER of URI.
-CALLBACK gets the result, or nil if there is none or the request fails."
+CALLBACK gets the result, or nil if there is none or the request fails.
+The result has the position it is about added, as :at."
+  (let ((at (list :textDocument (list :uri uri)
+                  :position (list :line line :character character))))
+    (lean4-docstring--send server :textDocument/hover at
+                           (lambda (result)
+                             (funcall callback (and result (append result (list :at at))))))))
+
+(defun lean4-docstring--send (server method params callback)
+  "Send SERVER the request METHOD with PARAMS.
+CALLBACK gets the answer, or nil if the request fails."
   (jsonrpc-async-request
-   server :textDocument/hover
-   (list :textDocument (list :uri uri) :position (list :line line :character character))
+   server method params
    :success-fn callback
    :error-fn (lambda (&rest _) (funcall callback nil))
    :timeout-fn (lambda () (funcall callback nil))
    ;; The first request to the scratch document waits for the imports.
    :timeout 60))
+
+(defun lean4-docstring--here (result)
+  "Return a list of the LSP location that the hover RESULT is about."
+  (let ((at (plist-get result :at)))
+    (list (list :uri (plist-get (plist-get at :textDocument) :uri)
+                :range (list :start (plist-get at :position)
+                             :end (plist-get at :position))))))
+
+(defun lean4-docstring--text-at (location)
+  "Return the source text at LOCATION, an LSP location, or nil."
+  (let* ((range (or (plist-get location :targetSelectionRange) (plist-get location :range)))
+         (start (plist-get range :start))
+         (end (plist-get range :end))
+         (file (eglot-uri-to-path (or (plist-get location :targetUri)
+                                      (plist-get location :uri))))
+         (buffer (find-buffer-visiting file)))
+    (when (and (or buffer (file-readable-p file))
+               (equal (plist-get start :line) (plist-get end :line)))
+      (with-temp-buffer
+        (if buffer (insert-buffer-substring-no-properties buffer)
+          (insert-file-contents file))
+        (goto-char (point-min))
+        (forward-line (plist-get start :line))
+        (let ((line (buffer-substring (point) (line-end-position))))
+          (ignore-errors (substring line (plist-get start :character)
+                                    (plist-get end :character))))))))
+
+(defun lean4-docstring--locate (server result name callback)
+  "Ask SERVER where NAME, which the hover RESULT is about, is defined.
+CALLBACK gets RESULT with the LSP locations added, as :definitions, or
+nil if there are none."
+  (let* ((at (plist-get result :at))
+         (local (string-prefix-p (format "```lean\n%s : " name)
+                                 (lean4-docstring--value result)))
+         (finish
+          (lambda (answer)
+            (let ((locations (if (vectorp answer) (append answer nil)
+                               (and answer (list answer)))))
+              ;; Where a variable is bound, Lean's answer is its type.
+              (when (and local
+                         (not (and locations
+                                   (equal name (lean4-docstring--text-at (car locations))))))
+                (setq locations (lean4-docstring--here result)))
+              (funcall callback
+                       (and locations
+                            (append result (list :definitions locations))))))))
+    (lean4-docstring--send
+     server :textDocument/definition at
+     (lambda (answer)
+       (if (or local (not (seq-empty-p answer)))
+           (funcall finish answer)
+         ;; For most tactics Lean has only a declaration, their syntax.
+         (lean4-docstring--send server :textDocument/declaration at finish))))))
 
 (defun lean4-docstring--ask-here (server pos callback)
   "Ask SERVER for the hover at POS of this buffer, and call CALLBACK with it."
@@ -376,10 +473,11 @@ again by itself."
   "The lookups waiting for the scratch document of each server, in order.
 Each is a function of no arguments; the first is under way.")
 
-(defun lean4-docstring--ask-scratch (server name context callback)
+(defun lean4-docstring--ask-scratch (server name context locate callback)
   "Ask SERVER what NAME is in CONTEXT, using the scratch document.
-CALLBACK gets the hover, or nil.  Lookups take turns, since each
-replaces the document's text."
+CALLBACK gets the hover, or nil.  If LOCATE is non-nil, the hover comes
+with where NAME is defined; see `lean4-docstring--locate'.  Lookups take
+turns, since each replaces the document's text."
   (let* ((header (save-excursion (lean4-docstring--header)))
          (replay (plist-get context :replay))
          (line (cl-count ?\n (concat header replay)))
@@ -398,12 +496,17 @@ replaces the document's text."
                                           :broken)))
                      (lean4-docstring--scratch-set server header ""))))
             (funcall callback result)))
+         (found
+          (lambda (result)
+            (if (and result locate)
+                (lean4-docstring--locate server result name finish)
+              (funcall finish result))))
          (ask-tactic
           (lambda (uri)
             (lean4-docstring--ask
              server uri (+ line 2) (length "  skip; ")
              (lambda (result)
-               (funcall finish
+               (funcall found
                         (and (not (string-empty-p (lean4-docstring--value result)))
                              ;; Not the whole `by' block, if NAME is no tactic.
                              (equal (length "  skip; ")
@@ -415,14 +518,21 @@ replaces the document's text."
             (let ((uri (lean4-docstring--scratch-set server header body)))
               (if keyword
                   (funcall ask-tactic uri)
-                (lean4-docstring--ask server uri line (length "#check ")
+                (lean4-docstring--ask server uri line
+                                      ;; At the start, `Foo.gone' would be
+                                      ;; `Foo'.  LSP counts UTF-16 units.
+                                      (+ (length "#check ")
+                                         (/ (length (encode-coding-string
+                                                     (substring name 0 (lean4-docstring--last-component name))
+                                                     'utf-16le))
+                                            2))
                                       (lambda (result)
                                         (if (or (lean4-docstring--term-p result)
                                                 ;; `Prop' and `Type' have only docs.
                                                 (not (string-match-p
                                                       "\\`\\(?:```\\|\\'\\)"
                                                       (lean4-docstring--value result))))
-                                            (funcall finish result)
+                                            (funcall found result)
                                           (funcall ask-tactic uri)))))))))
     (puthash server (append (gethash server lean4-docstring--queues) (list start))
              lean4-docstring--queues)
@@ -443,10 +553,12 @@ answer or nil.  CALLBACK gets nil if none has one."
                    (funcall callback result)
                  (lean4-docstring--try (cdr lookups) callback))))))
 
-(defun lean4-docstring--ask-occurrences (server buffer positions pred)
+(defun lean4-docstring--ask-occurrences (server buffer positions locate pred)
   "Return functions that ask SERVER about POSITIONS in BUFFER.
 They are for `lean4-docstring--try'.  An answer counts if PRED, called
-with it, returns non-nil."
+with it, returns non-nil.  If LOCATE is non-nil the answers come
+with definitions: LOCATE is the name to find, or `here' if POSITIONS are
+where it is declared."
   (mapcar (lambda (pos)
             (lambda (answer)
               (if (not (buffer-live-p buffer))
@@ -454,13 +566,22 @@ with it, returns non-nil."
                 (with-current-buffer buffer
                   (lean4-docstring--ask-here
                    server (min pos (point-max))
-                   (lambda (result) (funcall answer (and (funcall pred result) result))))))))
+                   (lambda (result)
+                     (cond ((not (funcall pred result)) (funcall answer nil))
+                           ((eq locate 'here)
+                            (funcall answer (append result
+                                                    (list :definitions
+                                                          (lean4-docstring--here result)))))
+                           (locate (lean4-docstring--locate server result locate answer))
+                           (t (funcall answer result)))))))))
           positions))
 
-(defun lean4-docstring-hover (server pos callback)
-  "Look up the code at POS of this buffer, which is in a docstring, with SERVER.
+(defun lean4-docstring-hover (server pos callback &optional locate)
+  "Look up the code at POS of this buffer, which is in a comment, with SERVER.
 CALLBACK is called with the LSP hover and the region (BEG . END) that it
-is about, or with nil and nil if there is nothing to show."
+is about, or with nil and nil if there is nothing to show.  If LOCATE is
+non-nil, the hover also has the LSP locations of the definition, as
+:definitions, and only what has a definition counts."
   (let* ((buffer (current-buffer))
          (bounds (lean4-docstring-bounds pos))
          (span (and bounds (lean4-docstring--span pos bounds)))
@@ -470,7 +591,10 @@ is about, or with nil and nil if there is nothing to show."
     (when role
       (setq steps
             (lean4-docstring--ask-occurrences
-             server buffer (list pos)
+             server buffer (list pos) (and locate
+                                                (if region (buffer-substring-no-properties
+                                                            (car region) (cdr region))
+                                                  ""))
              (lambda (r) (and r (not (lean4-docstring--markup-p r)))))))
     (when region
       (let* ((name (buffer-substring-no-properties (car region) (cdr region)))
@@ -479,32 +603,106 @@ is about, or with nil and nil if there is nothing to show."
              (module-doc (save-excursion (goto-char (car bounds)) (looking-at-p "/-!")))
              (declared (lean4-docstring--declaration-position
                         (lean4-docstring--candidates name context)))
+             (code (and locate name))
              (here (and cmd (not module-doc)
-                        (lean4-docstring--occurrences
-                         name (lean4-sticky-cmd-start cmd) (lean4-sticky-cmd-end cmd) 3))))
+                        (lean4-docstring--nearest
+                         pos (lean4-docstring--occurrences
+                              name (lean4-sticky-cmd-start cmd) (lean4-sticky-cmd-end cmd)
+                              most-positive-fixnum)))))
+        ;; The documented declaration itself, rather than a variable in it.
+        (when (memq declared here) (setq here nil))
         (setq steps
               (append
                steps
-               (lean4-docstring--ask-occurrences server buffer here #'lean4-docstring--term-p)
-               (lean4-docstring--ask-occurrences server buffer (and declared (list declared))
+               (lean4-docstring--ask-occurrences server buffer here code
                                                  #'lean4-docstring--term-p)
+               (lean4-docstring--ask-occurrences server buffer (and declared (list declared))
+                                                 (and locate 'here) #'lean4-docstring--term-p)
                (list (lambda (answer)
                        (if (buffer-live-p buffer)
                            (with-current-buffer buffer
-                             (lean4-docstring--ask-scratch server name context answer))
+                             (lean4-docstring--ask-scratch server name context locate answer))
                          (funcall answer nil))))
                (lean4-docstring--ask-occurrences
                 server buffer
                 (lean4-docstring--occurrences name (point-min) (point-max) 3)
+                code
                 (lambda (r) (lean4-docstring--constant-p name r)))))))
     (lean4-docstring--try steps
                           (lambda (result)
                             (funcall callback result (and result (or region span)))))))
 
+;;;; Go to definition
+
+(defun lean4-docstring--identifier ()
+  "Return the name in backticks at point, if point is on one in a comment."
+  (when-let* ((bounds (lean4-docstring-bounds (point)))
+              (span (lean4-docstring--span (point) bounds))
+              (name (lean4-docstring--name (point) span)))
+    (buffer-substring-no-properties (car name) (cdr name))))
+
+(defun lean4-docstring-xref-backend ()
+  "Xref backend for names in backticks in Lean comments."
+  (and lean4-docstring-lookup (eglot-current-server)
+       (lean4-docstring--identifier)
+       'lean4-docstring))
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql lean4-docstring)))
+  "Return the name in backticks at point."
+  (lean4-docstring--identifier))
+
+(defconst lean4-docstring--definition-timeout 20
+  "Seconds to wait for a definition: Emacs does nothing else meanwhile.")
+
+(defun lean4-docstring--location-to-xref (summary location server)
+  "Return an xref for the LSP LOCATION of SERVER, described by SUMMARY."
+  (let* ((uri (or (plist-get location :targetUri) (plist-get location :uri)))
+         (range (or (plist-get location :targetSelectionRange)
+                    (plist-get location :range)))
+         (start (plist-get range :start))
+         (file (eglot-uri-to-path uri)))
+    (lean4-adopt-file file server)
+    (xref-make summary
+               (xref-make-file-location file (1+ (plist-get start :line))
+                                        (plist-get start :character)))))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql lean4-docstring)) identifier)
+  "Return where IDENTIFIER, the name in backticks at point, is defined."
+  (if (not (equal identifier (lean4-docstring--identifier)))
+      ;; Typed in, or completed.
+      (xref-backend-definitions 'eglot identifier)
+    (let ((server (eglot-current-server)) (answer nil)
+          (deadline (+ (float-time) lean4-docstring--definition-timeout)))
+      (eglot--signal-textDocument/didChange)
+      (lean4-docstring-hover server (point)
+                             (lambda (result _region) (setq answer (list result)))
+                             t)
+      (while (null answer)
+        (when (> (float-time) deadline)
+          (user-error "Lean is still busy; try again once it has caught up"))
+        (accept-process-output nil 0.05))
+      (mapcar (lambda (location)
+                (lean4-docstring--location-to-xref identifier location server))
+              (plist-get (car answer) :definitions)))))
+
+;; The rest is as elsewhere in the buffer.
+
+(cl-defmethod xref-backend-identifier-completion-table ((_backend (eql lean4-docstring)))
+  "Complete names as Eglot does."
+  (xref-backend-identifier-completion-table 'eglot))
+
+(cl-defmethod xref-backend-references ((_backend (eql lean4-docstring)) identifier)
+  "Return Eglot's references to IDENTIFIER."
+  (xref-backend-references 'eglot identifier))
+
+(cl-defmethod xref-backend-apropos ((_backend (eql lean4-docstring)) pattern)
+  "Return the matches of Eglot for PATTERN."
+  (xref-backend-apropos 'eglot pattern))
+
 ;;;; Eldoc
 
 (defun lean4-docstring--eldoc (original callback &rest args)
-  "Show the code at point through CALLBACK if point is in a Lean docstring.
+  "Show the code at point through CALLBACK if point is in a Lean comment.
 Elsewhere call ORIGINAL, `eglot-hover-eldoc-function', with CALLBACK and
 ARGS."
   (if (not (and lean4-docstring-lookup (derived-mode-p 'lean4-mode)

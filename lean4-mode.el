@@ -510,6 +510,8 @@ Invokes `lean4-mode-hook'."
   (setq-local next-error-function 'flymake-goto-next-error)
   (when lean4-sticky (lean4-sticky-mode 1))
   (when lean4-hover-popup (lean4-hover-mode 1))
+  ;; Before Eglot's, which knows nothing about names in comments.
+  (add-hook 'xref-backend-functions #'lean4-docstring-xref-backend -90 t)
   (add-to-invisibility-spec 'lean4-fold)
   ;; Marks and bars drawn before the mode ran again (`revert-buffer',
   ;; `normal-mode') would otherwise stay: their bookkeeping is reset.

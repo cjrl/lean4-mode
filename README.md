@@ -103,7 +103,8 @@ it to scroll or follow a link. `lean4-hover-popup` set to `point` (or
 Names in backticks in a docstring work too: `` `Nat.succ` `` shows what
 hovering it in code would, whether it is a parameter, a constant (through
 the `open`s and namespaces in force) or a tactic, in plain and Verso
-docstrings. Words Lean doesn't know show nothing. The first lookup starts
+docstrings and in ordinary comments. `M-.` (evil's `gd`) goes to its
+definition. Words Lean doesn't know show nothing. The first lookup starts
 a second Lean process with the file's imports, which closes after five
 minutes without use; `lean4-docstring-lookup` set to `nil` turns it off.
 
@@ -271,7 +272,7 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-show-file-progress`        | `both`                | `fringe`, `mode-line` or `nil` for progress |
 | `lean4-hover-popup`               | `mouse`               | `point`, `both` or `nil` for hover popups   |
 | `lean4-hover-delay`               | `0.5`                 | seconds before a hover popup appears        |
-| `lean4-docstring-lookup`          | `t`                   | look up names in backticks in docstrings    |
+| `lean4-docstring-lookup`          | `t`                   | look up names in backticks in comments      |
 | `lean4-docstring-idle-time`       | `300`                 | seconds until its extra Lean process closes |
 | `lean4-file-progress-delay`       | `0.5`                 | seconds before the fringe bar appears       |
 

@@ -10,6 +10,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- `M-.` (evil's `gd`) on a name in backticks in a docstring or comment goes
+  to its definition; for a tactic, to its syntax. Hovering such names now
+  works in ordinary comments (`--`, `/- -/`) too, not only in docstrings.
 - Hovering a name in backticks in a docstring, with the mouse or through
   eldoc, shows its signature and documentation, as hovering it in code
   does, instead of what a docstring is (`lean4-docstring.el`). It knows

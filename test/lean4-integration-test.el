@@ -553,7 +553,7 @@ theorem opened : True := trivial
 
 namespace Foo
 
-/-- The number `n`, by `Nat.succ` or `succ n`; `helper`, `gone`,
+/-- The number `n`, by `Nat.succ` or `succ n`; `helper`, `gone`, `Nat.gone_too`,
 `omega`, `Bar.baz`, `Prop` and `inside`. -/
 theorem first (n : Nat) (hn : n = n) : n = n := hn
 
@@ -654,6 +654,8 @@ end Foo
       (is "Now" "map" "\\````lean\nList.map")
       ;; Nothing for what is no name.
       (none "" "gone")
+      ;; Not `Nat', the part of it that exists.
+      (none "" "Nat.gone_too")
       (none "" "inside")
       (none "not `map` or" "x")
       (none "" "prose"))
@@ -663,6 +665,56 @@ end Foo
     (should-not (directory-files-recursively (lean4-itest--project) "docstring-lookup"))
     (lean4-docstring--close-scratch (eglot-current-server))
     (should-not (gethash (eglot-current-server) lean4-docstring--scratches))))
+
+(ert-deftest lean4-itest-comment-definition ()
+  "M-. on a name in backticks in a comment goes to its definition."
+  (lean4-itest-with-docstrings "\
+import Demo.Helper
+
+/-- See `Nat.succ`, `helper`, `n`, `target`, `omega`, `nope`. -/
+theorem first (n : Nat) : n = n := by
+  have h : n = n := rfl
+  -- By `h` and {name}`target`.
+  exact h
+
+/- In a block comment, `target` and `List.map`. -/
+def target := 1
+set_option doc.verso true
+/-- With a role: {name}`target`. -/
+def verso := 2
+"
+    (let ((docs (current-buffer)) (case-fold-search nil))
+      (cl-flet ((goes (before name file line)
+                  (switch-to-buffer docs)
+                  (goto-char (point-min))
+                  (search-forward before)
+                  (search-forward name)
+                  (backward-char)
+                  (should (eq (xref-find-backend) 'lean4-docstring))
+                  (let ((xref-prompt-for-identifier nil))
+                    (call-interactively #'xref-find-definitions))
+                  (ert-info ((format "%s after %S: at %s:%s" name before
+                                     buffer-file-name (line-number-at-pos)))
+                    (should (string-suffix-p file buffer-file-name))
+                    (should (looking-at-p line)))))
+        (goes "See" "Nat.succ" "Prelude.lean" "succ ")
+        (goes "See" "helper" "Demo/Helper.lean" "helper : Nat")
+        (goes "See" "`n" "Demo/Docs.lean" "n : Nat) :")
+        (goes "See" "target" "Demo/Docs.lean" "target := 1")
+        (goes "See" "omega" "Init/Tactics.lean" "omega")
+        (goes "By" "`h" "Demo/Docs.lean" "h : n = n := rfl")
+        (goes "By" "target" "Demo/Docs.lean" "target := 1")
+        (goes "block" "target" "Demo/Docs.lean" "target := 1")
+        (goes "block" "List.map" "Init/Prelude.lean" "List.map ")
+        (goes "role" "target" "Demo/Docs.lean" "target := 1"))
+      (switch-to-buffer docs)
+      (goto-char (point-min))
+      (search-forward "`nope")
+      (backward-char)
+      (should-error (xref-find-definitions "nope") :type 'user-error)
+      ;; In code Eglot answers, as before.
+      (search-forward "exact")
+      (should (eq (xref-find-backend) 'eglot)))))
 
 (ert-deftest lean4-itest-docstring-hover-verso ()
   (lean4-itest-with-docstrings "\
