@@ -1956,6 +1956,23 @@ so responses are delimited by their Content-Length."
   (should (equal (lean4-hover--contents-string '(:kind "markdown" :value "y")) "y"))
   (should (equal (lean4-hover--contents-string ["a" (:value "b")]) "a\n\nb")))
 
+;;;; Flymake's diagnostics
+
+(ert-deftest lean4-test-diagnostic-accessors-not-inlined ()
+  "Compiled code must use the running Flymake's accessors, not a copy.
+Inlined ones read the wrong field if Flymake was another version when
+compiling, which left the goal buffer empty."
+  (dolist (names '((lean4-diagnostic-data . flymake-diagnostic-data)
+                   (lean4-diagnostic-text . flymake-diagnostic-text)))
+    (let ((compiled (byte-compile (symbol-function (car names)))))
+      (should (byte-code-function-p compiled))
+      (cl-letf (((symbol-function (cdr names)) (lambda (diag) (list 'running diag))))
+        (should (equal (funcall compiled 'diag) '(running diag))))))
+  (dolist (file '("lean4-info.el" "lean4-mode.el"))
+    (with-temp-buffer
+      (insert-file-contents (expand-file-name file lean4-test-root))
+      (should-not (re-search-forward "(flymake-diagnostic-\\(?:data\\|text\\)" nil t)))))
+
 ;;;; Names in docstrings
 
 (defun lean4-test-docstring-name (text)

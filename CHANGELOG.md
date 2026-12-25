@@ -86,6 +86,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- The goal buffer no longer stays empty when the package was compiled
+  against another version of Flymake than Emacs runs, as straight.el may do.
 - A red (or orange) processing bar could stay in the fringe for good if
   the major mode ran again while it was shown (`revert-buffer`,
   `normal-mode`), and ✓ marks piled up, one more per line each time.

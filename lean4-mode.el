@@ -647,9 +647,9 @@ at point to CALLBACK."
   ;; Each entry's id is a plist holding the diagnostic.
   (let ((diag (plist-get (tabulated-list-get-id) :diagnostic)))
     (when diag
-      (let* ((data (flymake-diagnostic-data diag))
+      (let* ((data (lean4-diagnostic-data diag))
              (full-msg (cdr (assoc 'lean4-full-message data)))
-             (msg (or full-msg (flymake-diagnostic-text diag))))
+             (msg (or full-msg (lean4-diagnostic-text diag))))
         (funcall callback msg)
         t))))
 

@@ -55,6 +55,20 @@ Counts from the beginning of the line."
   (when lean4-delete-trailing-whitespace
     (delete-trailing-whitespace)))
 
+;; Flymake's accessors are inlined when compiled, with the layout of the
+;; Flymake found then.  A package manager may compile us against another
+;; version than the one Emacs runs (straight.el does so when Flymake is
+;; both installed and declared built-in), and the inlined code then reads
+;; the wrong field.  Looking the functions up when called avoids that.
+
+(defun lean4-diagnostic-data (diag)
+  "Return the data of the Flymake diagnostic DIAG."
+  (funcall (symbol-function 'flymake-diagnostic-data) diag))
+
+(defun lean4-diagnostic-text (diag)
+  "Return the text of the Flymake diagnostic DIAG."
+  (funcall (symbol-function 'flymake-diagnostic-text) diag))
+
 (defun lean4-in-comment-p ()
   "Return t if a current point is inside of comment block.  Return nil otherwise."
   (nth 4 (syntax-ppss)))

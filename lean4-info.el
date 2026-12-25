@@ -114,7 +114,7 @@ The buffer is supposed to be the *Lean Goal* buffer."
   "Return the LSP diagnostics of the current buffer, in order."
   (nreverse
    (cl-loop for diag in (flymake-diagnostics)
-            when (cdr (assoc 'eglot-lsp-diag (flymake-diagnostic-data diag)))
+            when (cdr (assoc 'eglot-lsp-diag (lean4-diagnostic-data diag)))
             collect it)))
 
 (defun lean4-info--diagnostic-start (diagnostic)
