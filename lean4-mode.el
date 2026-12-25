@@ -326,7 +326,8 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Insert inlay hints on line" lean4-insert-hints           t]
     "---"
     ["Peek definition" lean4-peek-definition                   t]
-    ["Definition in other window" lean4-find-definition-other-window t]))
+    ["Show definition in other window" lean4-show-definition-other-window t]
+    ["Go to definition in other window" lean4-find-definition-other-window t]))
 
 (defvar lean4-idle-hook nil
   "Functions to run after Emacs has idled.

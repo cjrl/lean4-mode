@@ -13,8 +13,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 - `C-c C-p` (evil's `gK`, `lean4-peek-definition`) shows the source of the
   definition at point in a popup, without leaving your code or opening the
   file (`lean4-peek.el`). `j`/`k` scroll, `RET` goes there, `q` closes it.
-- `gD` with evil, and `C-x 4 .`, go to the definition in another window that
-  is never the goals' (`lean4-find-definition-other-window`).
+- `C-c C-o` (evil's `gD`, `lean4-show-definition-other-window`) opens the
+  definition in another window and leaves the cursor where it is.
+  `C-x 4 .` goes there too. Neither takes the goals' window.
 - `M-.` (evil's `gd`) on a name in backticks in a docstring or comment goes
   to its definition; for a tactic, to its syntax. Hovering such names now
   works in ordinary comments (`--`, `/- -/`) too, not only in docstrings.

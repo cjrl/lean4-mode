@@ -117,9 +117,10 @@ opening it. `j` `k` (or `C-n` `C-p`), `C-d` `C-u` and `SPC` `DEL` scroll it,
 there are several, as for `+`, `n` and `p` go through them. Any other key
 closes it and does what it always does.
 
-`C-x 4 .` (evil: `gD`) goes to the definition in another window, keeping
-your code and the goals on screen. Both work in the goal buffer and on
-names in backticks in comments too.
+`C-c C-o` (evil: `gD`) opens the definition in another window, beside your
+code and the goals, and leaves the cursor where it is; the next one opens in
+the same window. `C-x 4 .` does that and goes there. All of these work in
+the goal buffer and on names in backticks in comments too.
 
 ### Eldoc
 
@@ -250,7 +251,8 @@ in `*Completions*` and the echo area. Optionally:
 | `C-c C-w` | who calls this                                 |
 | `C-c C-a` | insert the inlay hints on this line            |
 | `C-c C-p` | peek at the definition (evil: `gK`)             |
-| `C-x 4 .` | definition in another window (evil: `gD`)      |
+| `C-c C-o` | show the definition in another window (evil: `gD`) |
+| `C-x 4 .` | go to the definition in another window         |
 | `C-c C-k` | how to type the symbol at point                |
 | `C-c C-l` | list diagnostics                               |
 | `C-c C-b` | `lake build`                                   |

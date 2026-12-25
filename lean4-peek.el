@@ -25,8 +25,10 @@
 ;; and any key it doesn't use closes it and does what it always does.
 ;; The file is only read, not visited, so Lean has nothing to elaborate.
 ;;
-;; `lean4-find-definition-other-window' goes to the definition in
-;; another window, but never in place of the goals.
+;; `lean4-show-definition-other-window' opens the definition in another
+;; window, but leaves you where you are;
+;; `lean4-find-definition-other-window' goes there.  Neither takes the
+;; window of the goals.
 ;;
 ;; Both ask Xref, so they work wherever `M-.' does: in code, on names in
 ;; backticks in comments, and on the terms in the goal buffer.
@@ -387,10 +389,15 @@ the infoview and the like stay.  ALIST is as for any display action."
            ;; From the goals, the first is the code they are about.
            (from-goals (not (buffer-file-name (window-buffer selected))))
            (code (or (and from-goals (car others)) selected))
-           (window (or (car (if from-goals (cdr others) others))
+           (candidates (if from-goals (cdr others) others))
+           ;; Rather the one that already shows definitions.
+           (window (or (seq-find (lambda (w) (window-parameter w 'lean4-definitions))
+                                 candidates)
+                       (car candidates)
                        (with-selected-window code (split-window-sensibly code))
                        (ignore-errors (split-window code nil 'below)))))
       (when window
+        (set-window-parameter window 'lean4-definitions t)
         (window--display-buffer buffer window 'reuse alist)))))
 
 (defun lean4-peek--in-other-window (function)
@@ -412,6 +419,20 @@ argument, ASK for the name."
          (call-interactively #'xref-find-definitions-other-window)
        (xref-find-definitions-other-window (lean4-peek--identifier))))))
 
+;;;###autoload
+(defun lean4-show-definition-other-window ()
+  "Show the definition of the name at point in another window.
+The cursor stays where it is.  Use this again on another name, and its
+definition replaces the last one.  If there are several definitions,
+this shows the first; \\[lean4-peek-definition] goes through them all."
+  (interactive)
+  (let ((xrefs (lean4-peek--definitions)))
+    (save-selected-window
+      (lean4-peek--in-other-window
+       (lambda () (xref-pop-to-location (car xrefs) 'window))))
+    (when (cdr xrefs)
+      (message "The first of %d definitions" (length xrefs)))))
+
 ;;;; Keys
 
 (declare-function evil-define-key* "evil-core")
@@ -420,15 +441,17 @@ argument, ASK for the name."
 (defun lean4-peek-define-keys (map)
   "Bind this file's commands in MAP, also for evil if it is used."
   (define-key map (kbd "C-c C-p") #'lean4-peek-definition)
+  (define-key map (kbd "C-c C-o") #'lean4-show-definition-other-window)
   (define-key map [remap xref-find-definitions-other-window]
               #'lean4-find-definition-other-window)
   (with-eval-after-load 'evil
     (evil-declare-not-repeat #'lean4-peek-definition)
     (evil-declare-not-repeat #'lean4-find-definition-other-window)
+    (evil-declare-not-repeat #'lean4-show-definition-other-window)
     ;; `K' shows the type in the infoview, `gp' and `gP' paste.
     (evil-define-key* 'motion map
       (kbd "gK") #'lean4-peek-definition
-      (kbd "gD") #'lean4-find-definition-other-window)))
+      (kbd "gD") #'lean4-show-definition-other-window)))
 
 (provide 'lean4-peek)
 ;;; lean4-peek.el ends here
