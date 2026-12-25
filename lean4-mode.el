@@ -307,9 +307,9 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     (define-key map (kbd "C-c C-w") #'lean4-show-callers)
     (define-key map (kbd "C-c C-a") #'lean4-insert-hints)
     (define-key map (kbd "C-c C-t") #'lean4-accept-suggestion)
-    (define-key map (kbd "C-c C-x") #'eglot-code-actions)
+    (define-key map (kbd "C-c C-x") #'lean4-code-actions)
     (define-key map (kbd "C-c C-u") #'lean4-import-unknown)
-    (define-key map (kbd "C-c C-e") #'eglot-rename)
+    (define-key map (kbd "C-c C-e") #'lean4-rename)
     (define-key map (kbd "C-c C-q") #'lean4-format-buffer)
     (define-key map (kbd "C-c C-v") #'lean4-compare-goals)
     (define-key map (kbd "C-c C-y") #'lean4-show-imports)
@@ -347,9 +347,9 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Compare goals with those here" lean4-compare-goals       t]
     "---"
     ["Accept \"Try this\"" lean4-accept-suggestion             t]
-    ["Lean's fixes at point..." eglot-code-actions             t]
+    ["Lean's fixes at point..." lean4-code-actions             t]
     ["Import unknown names" lean4-import-unknown               t]
-    ["Rename..." eglot-rename                                  t]
+    ["Rename..." lean4-rename                                  t]
     ["Format file" lean4-format-buffer                         t]
     "---"
     ["Peek definition" lean4-peek-definition                   t]

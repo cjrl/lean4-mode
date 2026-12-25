@@ -271,7 +271,7 @@ the `:fullRange'."
           #'<)))
 
 (defun lean4-markers-update-unsolved-goals ()
-  "Redraw the marks at the ends of proofs that leave goals unsolved."
+  "Redraw what follows proofs with unsolved goals."
   (let* ((lines (lean4-markers--unsolved-lines))
          ;; The version: the same lines may be elsewhere after an edit.
          (wanted (and lines (list lines lean4-markers--version lean4-show-unsolved-goals))))
@@ -360,7 +360,7 @@ See `lean4-stale-imports-action'."
     (lean4-markers-update-stale-imports)))
 
 (defun lean4-markers-clear ()
-  "Delete this buffer's marks on proofs, stray ones too."
+  "Delete all proof markers of this buffer, stray ones too."
   (setq lean4-markers--unsolved-drawn nil)
   (save-restriction
     (widen)

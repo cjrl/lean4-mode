@@ -121,7 +121,7 @@ A hypothesis or target continued on indented lines is one entry."
     (nreverse entries)))
 
 (defun lean4-compare--name (entry)
-  "Return what makes ENTRY the same one in another goal: its names, or ⊢."
+  "Return what identifies ENTRY in another goal: its names, or ⊢."
   (cond ((string-prefix-p "⊢" entry) "⊢")
         ((string-prefix-p "case " entry) "case")
         ((string-match "\\`[^:\n]*? :" entry) (match-string 0 entry))
@@ -212,7 +212,7 @@ in order."
   (setq-local revert-buffer-function (lambda (&rest _) (lean4-compare-refresh))))
 
 (defun lean4-compare--insert-entry (op entry)
-  "Insert ENTRY, marked as OP says."
+  "Insert ENTRY, marked for the change OP."
   (let ((beg (point)))
     (insert (pcase op ('- "- ") ('+ "+ ") (_ "  "))
             ;; Keep continued lines under their first.

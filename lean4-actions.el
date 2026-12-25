@@ -27,14 +27,41 @@
 ;;   that Lean doesn't know and exactly one module provides.
 ;; - `lean4-format-buffer' formats the file, with Lean 4.38 or newer.
 ;;
-;; For the rest there are Eglot's `eglot-code-actions', which lists
-;; everything Lean offers at point, and `eglot-rename'.
+;; `lean4-code-actions' lists everything Lean offers at point, and
+;; `lean4-rename' renames; both are Eglot's own commands, whose names
+;; depend on its version.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'eglot)
 (require 'jsonrpc)
+
+;;;; Eglot, old and new
+
+;; Eglot 1.27 handed code actions, renaming and edits over to refactor.el,
+;; and declared its own commands obsolete.
+
+(defun lean4-actions--apply-edits (edits)
+  "Apply the LSP text EDITS to the current buffer."
+  (funcall (if (fboundp 'eglot--apply-lsp-edits)
+               'eglot--apply-lsp-edits
+             'eglot--apply-text-edits)
+           edits))
+
+;;;###autoload
+(defun lean4-code-actions ()
+  "List all of Lean's code actions at point, and do the one chosen."
+  (interactive)
+  (call-interactively
+   (if (fboundp 'eglot-refactor-backend) 'refactor 'eglot-code-actions)))
+
+;;;###autoload
+(defun lean4-rename ()
+  "Rename the name at point in the whole project."
+  (interactive)
+  (call-interactively
+   (if (fboundp 'eglot-refactor-backend) 'refactor-rename 'eglot-rename)))
 
 (defun lean4-actions--server ()
   "Return the Lean server of this buffer, told of all edits so far."
@@ -148,7 +175,7 @@ changed since: then the answer no longer fits."
 (defun lean4-import-unknown ()
   "Import the modules of all names in this file that Lean doesn't know.
 Only names that exactly one module provides are imported.  For the
-others, \\[eglot-code-actions] on the name lists the modules."
+others, \\[lean4-code-actions] on the name lists the modules."
   (interactive)
   (let* ((server (lean4-actions--server))
          (what "Importing unknown names"))
@@ -167,7 +194,7 @@ others, \\[eglot-code-actions] on the name lists the modules."
          (message "Lean knows all names in this file"))))))
 
 (defun lean4-actions--apply-imports (server action)
-  "Apply the resolved ACTION of SERVER, which adds imports, and report them."
+  "Apply the resolved ACTION of SERVER for imports, and report them."
   (let* ((changes (plist-get (plist-get action :edit) :documentChanges))
          (edits (seq-mapcat (lambda (change) (append (plist-get change :edits) nil)) changes))
          (modules (seq-keep (lambda (edit)
@@ -177,7 +204,7 @@ others, \\[eglot-code-actions] on the name lists the modules."
                             edits)))
     (cond ((null edits)
            (message "%s" (substitute-command-keys
-                          "No unknown name has exactly one module; \\[eglot-code-actions] on one lists them")))
+                          "No unknown name has exactly one module; \\[lean4-code-actions] on one lists them")))
           (t (eglot-execute server action)
              (message (if modules "Imported %s" "Corrected unknown names")
                       (string-join modules ", "))))))
@@ -199,7 +226,7 @@ This waits until Lean has processed the whole file."
        (cond ((null edits)
               (message "Lean can't format this file; does it have syntax errors?"))
              (t (let ((before (buffer-chars-modified-tick)))
-                  (eglot--apply-text-edits edits)
+                  (lean4-actions--apply-edits edits)
                   (message (if (= before (buffer-chars-modified-tick))
                                "Already formatted"
                              "Formatted")))))))))

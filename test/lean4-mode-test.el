@@ -2833,8 +2833,8 @@ end Foo
 (ert-deftest lean4-test-new-keys ()
   "The commands that change code or show proof states have keys."
   (pcase-dolist (`(,key . ,command)
-                 '(("C-c C-t" . lean4-accept-suggestion) ("C-c C-x" . eglot-code-actions)
-                   ("C-c C-u" . lean4-import-unknown) ("C-c C-e" . eglot-rename)
+                 '(("C-c C-t" . lean4-accept-suggestion) ("C-c C-x" . lean4-code-actions)
+                   ("C-c C-u" . lean4-import-unknown) ("C-c C-e" . lean4-rename)
                    ("C-c C-q" . lean4-format-buffer) ("C-c C-v" . lean4-compare-goals)
                    ("C-c C-y" . lean4-show-imports)))
     (should (eq (lookup-key lean4-mode-map (kbd key)) command)))

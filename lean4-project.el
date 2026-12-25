@@ -49,13 +49,13 @@
 
 ;;;; Running commands
 
-(defun lean4-project--command (&rest steps)
-  "Return the shell command that runs STEPS until one fails.
-A step is a list of a program and its arguments, or a string that is
+(defun lean4-project--command (&rest commands)
+  "Return a shell command to run COMMANDS in turn, until one fails.
+Each is a list of a program and its arguments, or a string that is
 shell code already."
   (mapconcat (lambda (step)
                (if (stringp step) step (mapconcat #'shell-quote-argument step " ")))
-             steps " && "))
+             commands " && "))
 
 (defun lean4-project--run (command directory name then)
   "Run the shell COMMAND in DIRECTORY, in a compilation buffer called NAME.
@@ -114,7 +114,7 @@ the cursor from where you went meanwhile."
       (display-buffer buffer))))
 
 (defun lean4-project--create-command (name mathlib)
-  "Return the shell command that makes a project NAME in the current directory.
+  "Return the shell command to create project NAME in the current directory.
 If MATHLIB is non-nil, it uses Mathlib."
   (apply #'lean4-project--command
          `(("lake" ,(concat "+" (if mathlib lean4-project--mathlib-toolchain
@@ -202,7 +202,7 @@ Mathlib, download it compiled too."
   (expand-file-name "lean-toolchain" root))
 
 (defun lean4-project--toolchain (root)
-  "Return the version of Lean the project at ROOT uses, or nil."
+  "Return the version of Lean for the project at ROOT, or nil."
   (let ((file (lean4-project--toolchain-file root)))
     (when (file-readable-p file)
       (with-temp-buffer
