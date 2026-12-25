@@ -120,7 +120,8 @@ When a window is scrolled into the middle of a proof, the statement being
 proved is pinned in a band at the top: the whole statement, in the buffer's
 colours, not just its first line as in VS Code's sticky scroll. Long
 statements keep their first lines and their conclusion. Click the band to
-jump there. The header line shows breadcrumbs such as
+jump there. It is hidden while you scroll fast and comes back when the
+scrolling settles. The header line shows breadcrumbs such as
 `LatinSquare › Nonvacuous › instance n_nonempty`.
 
 `C-M-a` and `C-M-e` move to the start and end of declarations (theorems,
@@ -266,6 +267,7 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-server-has-widgets`        | `t`                   | `nil` for plain-text traces in Flymake      |
 | `lean4-standalone-server-command` | `("lean" "--server")` | Lean outside projects; `nil` for none       |
 | `lean4-sticky-max-lines`          | `8`                   | longest statement to pin in full            |
+| `lean4-sticky-fast-scroll`        | `20`                  | lines per second that hide the band; `nil` never hides it |
 | `lean4-input-method`              | `abbrev`              | `quail` for the old input method            |
 | `lean4-send-changes-delay`        | `0.1`                 | seconds before edits reach Lean             |
 | `lean4-show-goals-accomplished`   | `t`                   | the ✓ fringe marks                          |

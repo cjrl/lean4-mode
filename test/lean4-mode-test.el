@@ -2410,6 +2410,43 @@ end
                      "lemma uses_n : n = n := rfl"))
       (should (= (current-column) 2)))))
 
+;; The clock is faked: (NOTCHES INTERVAL LINES) of scrolling.
+(ert-deftest lean4-sticky-fast-scrolling ()
+  (with-temp-buffer
+    (dotimes (_ 2000) (insert "x\n"))
+    (let ((w (selected-window)) (now 1000.0) (line 0))
+      (set-window-buffer w (current-buffer))
+      (set-window-parameter w 'lean4-sticky-scroll nil)
+      (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now)))
+        (cl-flet ((scroll (n interval lines)
+                    (let (fast)
+                      (dotimes (_ n fast)
+                        (setq now (+ now interval) line (+ line lines))
+                        (set-window-start w (save-excursion (goto-char (point-min))
+                                                            (forward-line line) (point)))
+                        (setq fast (lean4-sticky--scrolling-fast-p w)))))
+                  (wait (secs)
+                    (setq now (+ now secs))
+                    (lean4-sticky--scrolling-fast-p w)))
+          ;; Slow: 6 notches of 2 lines a second; `j' 15 times a second.
+          (should-not (scroll 1 0 0))
+          (should-not (scroll 20 0.16 2))
+          (should-not (scroll 60 0.067 1))
+          ;; One or two long jumps.
+          (wait 1)
+          (should-not (scroll 2 0.1 300))
+          (wait 1)
+          ;; Fast, then still.
+          (should (scroll 20 0.02 2))
+          (should (wait 0.05))
+          (should-not (wait 0.4))
+          ;; Fast, then slow without a pause.
+          (should (scroll 20 0.02 2))
+          (should-not (scroll 5 0.16 2))
+          ;; Turned off.
+          (let ((lean4-sticky-fast-scroll nil))
+            (should-not (scroll 20 0.02 2))))))))
+
 (ert-deftest lean4-sticky-band-keeps-faces-and-elides ()
   (with-temp-buffer
     (insert "theorem t\n")

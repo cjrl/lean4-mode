@@ -89,6 +89,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- The pinned statement no longer flickers when scrolling fast through
+  short declarations: it is hidden above `lean4-sticky-fast-scroll` lines
+  per second (20) and comes back once the scrolling slows or stops.
 - The goal buffer no longer stays empty when the package was compiled
   against another version of Flymake than Emacs runs, as straight.el may do.
 - A red (or orange) processing bar could stay in the fringe for good if

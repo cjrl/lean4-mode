@@ -63,6 +63,13 @@ Longer statements show their first lines, a marker for the elided
 lines, and their last line, which holds the conclusion."
   :type 'integer)
 
+(defcustom lean4-sticky-fast-scroll 20
+  "Hide the pinned statement while scrolling faster than this.
+The unit is lines per second.  The band comes back once the scrolling
+slows to three quarters of this speed or stops.  nil means never hide it."
+  :type '(choice (number :tag "Lines per second")
+                 (const :tag "Never hide" nil)))
+
 (defcustom lean4-sticky-declaration-keywords
   '("theorem" "lemma" "def" "abbrev" "instance" "example" "structure"
     "class" "inductive" "coinductive" "opaque" "axiom" "irreducible_def")
@@ -389,6 +396,11 @@ window's width changes."
 ;; the band appeared or changed size, and line-wise scrolling would step
 ;; through the band's rows instead of the buffer's.  Child frames need a
 ;; graphical display; on a terminal only the header line is shown.
+;;
+;; The window system draws a child frame separately from the text under
+;; it.  Scrolled fast, a file of short declarations would show, resize
+;; and hide the band many times a second, out of step with the text, so
+;; the band stays hidden until the scrolling settles.
 
 (defvar lean4-sticky--bands nil
   "Alist of (WINDOW . STATE) for the bands, in all buffers.
@@ -728,14 +740,65 @@ and its height and that of its last line, in pixels."
     (unless (frame-visible-p frame)
       (make-frame-visible frame))))
 
+(defconst lean4-sticky--scroll-span 0.4
+  "Seconds over which the scrolling speed is measured.")
+
+(defun lean4-sticky--scrolling-fast-p (window)
+  "Return non-nil if WINDOW is scrolling fast, noting where it is now.
+See `lean4-sticky-fast-scroll'.  One or two jumps, however long, are
+not fast scrolling.  The `lean4-sticky-scroll' parameter of WINDOW
+holds (BUFFER START FAST . LOG), LOG being the recent scrolls, each
+\(TIME . LINES)."
+  (let* ((now (float-time))
+         (buf (window-buffer window))
+         (start (window-start window))
+         (state (window-parameter window 'lean4-sticky-scroll))
+         (same (eq (nth 0 state) buf))
+         (log (and same
+                   (seq-filter (lambda (e) (< (- now (car e)) lean4-sticky--scroll-span))
+                               (nthcdr 3 state)))))
+    (when (and same (/= start (nth 1 state)))
+      (push (cons now (with-current-buffer buf (count-lines (nth 1 state) start))) log))
+    (let* ((speed (/ (apply #'+ (mapcar #'cdr log)) lean4-sticky--scroll-span))
+           (fast (and lean4-sticky-fast-scroll
+                      (if (and same (nth 2 state))
+                          (> speed (* 0.75 lean4-sticky-fast-scroll))
+                        (and (nthcdr 2 log) (> speed lean4-sticky-fast-scroll))))))
+      (set-window-parameter window 'lean4-sticky-scroll `(,buf ,start ,fast . ,log))
+      fast)))
+
+(defvar lean4-sticky--settle-timer nil
+  "Timer to bring back the bands hidden during fast scrolling.")
+
+(defun lean4-sticky--settle ()
+  "Bring back the bands of windows whose fast scrolling is over."
+  (setq lean4-sticky--settle-timer nil)
+  (dolist (window (window-list-1 nil 'no-minibuf t))
+    (when (nth 2 (window-parameter window 'lean4-sticky-scroll))
+      (with-current-buffer (window-buffer window)
+        (when lean4-sticky-mode
+          (lean4-sticky--update-window window)
+          ;; While the band was hidden its height was only estimated.
+          (when (and lean4-sticky-statement
+                     (eq window (selected-window))
+                     (not (nth 2 (window-parameter window 'lean4-sticky-scroll))))
+            (lean4-sticky--keep-point-visible window t)))))))
+
 (defun lean4-sticky--update-window (window)
-  "Show, update or hide the band atop WINDOW."
+  "Show, update or hide the band atop WINDOW.
+It is hidden while WINDOW scrolls fast; see `lean4-sticky-fast-scroll'."
   (let ((decl (and lean4-sticky-statement
                    (window-live-p window)
                    (eq (window-buffer window) (current-buffer))
                    (display-graphic-p (window-frame window))
                    (>= (window-body-height window) 6)
-                   (lean4-sticky--band-decl window))))
+                   (if (lean4-sticky--scrolling-fast-p window)
+                       (progn
+                         (unless lean4-sticky--settle-timer
+                           (setq lean4-sticky--settle-timer
+                                 (run-with-timer 0.05 nil #'lean4-sticky--settle)))
+                         nil)
+                     (lean4-sticky--band-decl window)))))
     (if decl
         (lean4-sticky--show window decl)
       (lean4-sticky--hide window))))
