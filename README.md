@@ -108,6 +108,21 @@ definition. Words Lean doesn't know show nothing. The first lookup starts
 a second Lean process with the file's imports, which closes after five
 minutes without use; `lean4-docstring-lookup` set to `nil` turns it off.
 
+### Peeking at a definition
+
+`C-c C-p` (evil: `gK`) shows the source of the definition at point in a
+popup: the whole declaration with its docstring, read from its file without
+opening it. `j` `k` (or `C-n` `C-p`), `C-d` `C-u` and `SPC` `DEL` scroll it,
+`RET` goes there, `o` goes there in another window, and `q` closes it. If
+there are several, as for `+`, `n` and `p` go through them. Any other key
+closes it and does what it always does.
+
+`C-x 4 .` (evil: `gD`) goes to the definition in another window, keeping
+your code and the goals on screen. Both work in the goal buffer and on
+names in backticks in comments too.
+
+### Eldoc
+
 The same docs come through eldoc for the name at point, in the echo area
 or any eldoc UI (the tour uses
 [eldoc-box](https://github.com/casouri/eldoc-box)). In the infoview, `K`
@@ -234,6 +249,8 @@ in `*Completions*` and the echo area. Optionally:
 | `C-c C-f` | fold or unfold the declaration at point        |
 | `C-c C-w` | who calls this                                 |
 | `C-c C-a` | insert the inlay hints on this line            |
+| `C-c C-p` | peek at the definition (evil: `gK`)             |
+| `C-x 4 .` | definition in another window (evil: `gD`)      |
 | `C-c C-k` | how to type the symbol at point                |
 | `C-c C-l` | list diagnostics                               |
 | `C-c C-b` | `lake build`                                   |
@@ -274,6 +291,7 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-show-file-progress`        | `both`                | `fringe`, `mode-line` or `nil` for progress |
 | `lean4-hover-popup`               | `mouse`               | `point`, `both` or `nil` for hover popups   |
 | `lean4-hover-delay`               | `0.5`                 | seconds before a hover popup appears        |
+| `lean4-peek-max-height`           | `20`                  | lines in the peek popup (`lean4-peek-max-width`: 100 columns) |
 | `lean4-docstring-lookup`          | `t`                   | look up names in backticks in comments      |
 | `lean4-docstring-idle-time`       | `300`                 | seconds until its extra Lean process closes |
 | `lean4-file-progress-delay`       | `0.5`                 | seconds before the fringe bar appears       |

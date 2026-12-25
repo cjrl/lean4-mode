@@ -1988,6 +1988,89 @@ compiling, which left the goal buffer empty."
            (name (and span (lean4-docstring--name (point) span))))
       (and name (buffer-substring-no-properties (car name) (cdr name))))))
 
+;;;; Peeking at definitions
+
+(defconst lean4-test-peek-source "\
+/-- One. -/
+def one := 1
+
+/-- Two,
+with more. -/
+@[simp, to_additive two']
+theorem two :
+    1 + 1 = 2 := by
+
+  rfl
+
+-- A remark.
+open Nat in
+/-- Three. -/
+def three := 3
+"
+  "A file to peek at.")
+
+(defun lean4-test-peek (name)
+  "Return (TEXT NAMED) for peeking at the first NAME in the test source."
+  (let ((file (make-temp-file "peek" nil ".lean" lean4-test-peek-source)))
+    (unwind-protect
+        (with-temp-buffer
+          (insert lean4-test-peek-source)
+          (goto-char (point-min))
+          (search-forward name)
+          (goto-char (match-beginning 0))
+          (pcase-let ((`(,text ,beg ,end)
+                       (lean4-peek--source file (line-number-at-pos) (current-column))))
+            (list (substring-no-properties text)
+                  (substring-no-properties text beg end))))
+      (delete-file file))))
+
+(ert-deftest lean4-test-peek-source ()
+  "A peek shows a whole declaration, with what leads up to it."
+  (should (equal (lean4-test-peek "one :=") '("/-- One. -/\ndef one := 1" "one")))
+  (pcase-let ((`(,text ,name) (lean4-test-peek "two :")))
+    (should (equal name "two"))
+    (should (string-prefix-p "/-- Two," text))
+    (should (string-suffix-p "\n\n  rfl" text))
+    ;; Generated from the attribute.
+    (should (equal (car (lean4-test-peek "two'")) text)))
+  (should (equal (car (lean4-test-peek "three :="))
+                 "open Nat in\n/-- Three. -/\ndef three := 3")))
+
+(ert-deftest lean4-test-peek-keys ()
+  (should (eq (lookup-key lean4-mode-map (kbd "C-c C-p")) #'lean4-peek-definition))
+  (should (eq (lookup-key lean4-info-buffer-map (kbd "C-c C-p")) #'lean4-peek-definition))
+  (should (eq (keymap-parent lean4-info-buffer-map) magit-section-mode-map))
+  ;; Every key of the popup must keep it open until its command has run.
+  (map-keymap (lambda (_ command)
+                (when (commandp command)
+                  (let ((lean4-peek--state '(:popup nil)) (this-command command))
+                    (should (lean4-peek--keep-p)))))
+              lean4-peek-map)
+  (let ((lean4-peek--state '(:popup nil)) (this-command 'next-line) (last-input-event ?j))
+    (should-not (lean4-peek--keep-p))))
+
+(ert-deftest lean4-test-peek-other-window ()
+  "Definitions open beside the code, never over the goals."
+  (let ((code (get-buffer-create "peek-code")) (def (get-buffer-create "peek-def"))
+        (goals (get-buffer-create "peek-goals")) (split-height-threshold nil)
+        (split-width-threshold nil))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer code (setq buffer-file-name "/x/Code.lean"))
+          (with-current-buffer def (setq buffer-file-name "/x/Def.lean"))
+          (dolist (from (list code goals))
+            (delete-other-windows)
+            (switch-to-buffer code)
+            (set-window-buffer (split-window-right) goals)
+            (select-window (get-buffer-window from))
+            (lean4-peek--in-other-window (lambda () (pop-to-buffer def t)))
+            (should (eq (window-buffer) def))
+            (should (get-buffer-window code))
+            (should (get-buffer-window goals))))
+      (dolist (b (list code def goals))
+        (with-current-buffer b (setq buffer-file-name nil) (set-buffer-modified-p nil))
+        (kill-buffer b)))))
+
 (ert-deftest lean4-test-docstring-name ()
   (dolist (case '(("/-- See `Nat.s|ucc`. -/" . "Nat.succ")
                   ("/-- See `|Nat.succ`. -/" . "Nat.succ")

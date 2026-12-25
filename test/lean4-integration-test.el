@@ -712,6 +712,19 @@ def verso := 2
       (search-forward "`nope")
       (backward-char)
       (should-error (xref-find-definitions "nope") :type 'user-error)
+      ;; Peeking shows the same, and leaves point alone.
+      (goto-char (point-min))
+      (search-forward "`helper")
+      (backward-char)
+      (let ((here (point)))
+        (lean4-peek-definition)
+        (should (= here (point)))
+        (with-current-buffer lean4-peek--buffer-name
+          (should (string-search "helper : Nat" (buffer-string)))
+          (should (string-search "Demo/Helper.lean" header-line-format)))
+        (should (get-buffer-window lean4-peek--buffer-name))
+        (lean4-peek-quit)
+        (should-not (get-buffer-window lean4-peek--buffer-name)))
       ;; In code Eglot answers, as before.
       (search-forward "exact")
       (should (eq (xref-find-backend) 'eglot)))))

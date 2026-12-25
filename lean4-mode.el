@@ -58,6 +58,7 @@
 (require 'lean4-fold)
 (require 'lean4-docstring)
 (require 'lean4-hover)
+(require 'lean4-peek)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -301,6 +302,7 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     (define-key map (kbd "C-c C-s") #'lean4-fold-toggle-all)
     (define-key map (kbd "C-c C-w") #'lean4-show-callers)
     (define-key map (kbd "C-c C-a") #'lean4-insert-hints)
+    (lean4-peek-define-keys map)
     (define-key map (kbd "RET") #'lean4-newline-and-indent)
     (define-key map (kbd "DEL") #'lean4-delete-backward-indentation)
     map)
@@ -321,7 +323,10 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Fold/unfold declaration" lean4-fold-toggle               t]
     ["Statements only (fold all)" lean4-fold-toggle-all       t]
     ["Who calls this" lean4-show-callers                       t]
-    ["Insert inlay hints on line" lean4-insert-hints           t]))
+    ["Insert inlay hints on line" lean4-insert-hints           t]
+    "---"
+    ["Peek definition" lean4-peek-definition                   t]
+    ["Definition in other window" lean4-find-definition-other-window t]))
 
 (defvar lean4-idle-hook nil
   "Functions to run after Emacs has idled.

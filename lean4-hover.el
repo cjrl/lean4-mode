@@ -232,11 +232,25 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
   (let ((color (face-attribute face attribute nil t)))
     (if (and (stringp color) (not (string-prefix-p "unspecified" color))) color fallback)))
 
-(defun lean4-hover--make-frame (parent)
-  "Return a hidden child frame of PARENT for hover popups."
+(defun lean4-hover--popup-buffer (name)
+  "Return the buffer called NAME, set up to be shown in a popup."
+  (let ((buffer (get-buffer-create name)))
+    (with-current-buffer buffer
+      (setq-local mode-line-format nil
+                  header-line-format nil
+                  tab-line-format nil
+                  cursor-type nil
+                  truncate-lines t
+                  left-margin-width 1
+                  right-margin-width 1
+                  buffer-read-only t))
+    buffer))
+
+(defun lean4-hover--make-frame (parent name)
+  "Return a hidden child frame of PARENT, for the buffer called NAME."
   (let* ((after-make-frame-functions nil)
          (before-make-frame-hook nil)
-         (buffer (get-buffer-create lean4-hover--buffer-name))
+         (buffer (lean4-hover--popup-buffer name))
          (frame (make-frame
                  `((parent-frame . ,parent)
                    (minibuffer . ,(minibuffer-window parent))
@@ -262,15 +276,6 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
                    (width . 20)
                    (height . 1)
                    (lean4-hover . t)))))
-    (with-current-buffer buffer
-      (setq-local mode-line-format nil
-                  header-line-format nil
-                  tab-line-format nil
-                  cursor-type nil
-                  truncate-lines t
-                  left-margin-width 1
-                  right-margin-width 1
-                  buffer-read-only t))
     (let ((root (frame-root-window frame)))
       (set-window-buffer root buffer)
       (set-window-dedicated-p root t))
@@ -278,8 +283,67 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
     (redirect-frame-focus frame parent)
     frame))
 
+(defun lean4-hover--frame-for (frame parent name)
+  "Return FRAME if it is a popup of PARENT, or else a new one.
+It shows the buffer called NAME."
+  (if (and (frame-live-p frame) (eq (frame-parent frame) parent))
+      frame
+    (when (frame-live-p frame) (delete-frame frame))
+    (lean4-hover--make-frame parent name)))
+
+(defun lean4-hover--place (frame window pos max-width max-height &optional min-width)
+  "Give FRAME the theme's colours, and put it below POS in WINDOW.
+It goes above if there is no room, and is as large as its text, up to
+MAX-WIDTH characters and MAX-HEIGHT lines, and at least MIN-WIDTH
+characters wide."
+  (let* ((parent (window-frame window))
+         (popup-window (frame-root-window frame))
+         (bg (lean4-hover--color 'default :background "white"))
+         (fg (lean4-hover--color 'default :foreground "black"))
+         (border (lean4-hover--color 'lean4-hover-border-face :foreground fg)))
+    ;; The theme may have changed since the last popup.
+    (modify-frame-parameters frame `((background-color . ,bg) (foreground-color . ,fg)
+                                     (font . ,(frame-parameter parent 'font))))
+    (dolist (face '(child-frame-border internal-border))
+      (when (facep face) (set-face-background face border frame)))
+    (let* ((size (window-text-pixel-size popup-window nil nil 10000 10000 t))
+           (char-width (frame-char-width frame))
+           ;; The side margins, the borders and a character of slack.
+           (margins (+ (* 3 char-width) 4))
+           (width (min (+ (max (car size) (* (or min-width 0) char-width)) margins)
+                       (+ (* max-width char-width) margins)
+                       (- (frame-inner-width parent) 2)))
+           (edges (window-inside-pixel-edges window))
+           (posn (posn-at-point pos window))
+           (xy (and posn (posn-x-y posn)))
+           ;; POSN has a height of 0 when FRAME has only just been made.
+           (line-height (with-selected-window window
+                          (save-excursion (goto-char pos) (line-pixel-height))))
+           (x (+ (nth 0 edges) (or (car xy) 0)))
+           (top (+ (nth 1 edges) (or (cdr xy) 0)))
+           (below (+ top line-height))
+           (room-below (- (frame-inner-height parent) below))
+           (room-above (- top 2))
+           (height (min (cdr size)
+                        (* max-height (frame-char-height frame))
+                        (max room-below room-above)))
+           (y (if (<= height room-below) below (- top height 2)))
+           ;; Else a frame is at least 4 lines tall.
+           (window-min-height 1)
+           (frame-resize-pixelwise t))
+      (set-frame-size frame width height t)
+      (set-frame-position frame (max 0 (min x (- (frame-inner-width parent) width 2))) y))))
+
+(defun lean4-hover--highlight (window beg end)
+  "Highlight BEG..END in WINDOW only, and return the overlay."
+  (let ((overlay (make-overlay beg end (window-buffer window))))
+    (overlay-put overlay 'face 'lean4-hover-highlight-face)
+    (overlay-put overlay 'window window)
+    (overlay-put overlay 'priority 100)
+    overlay))
+
 (defun lean4-hover--popup-frame-p (frame)
-  "Return non-nil if FRAME is the hover popup."
+  "Return non-nil if FRAME is the hover popup, or that of `lean4-peek'."
   (and (frame-live-p frame) (frame-parameter frame 'lean4-hover)))
 
 (defun lean4-hover--track (on)
@@ -316,50 +380,19 @@ BEG..END is the symbol under it, so moving within it keeps the delay.")
 
 (defun lean4-hover--show (source window beg end text)
   "Show TEXT in a popup below BEG..END in WINDOW, which SOURCE asked for."
-  (let* ((parent (window-frame window))
-         (frame (if (and (frame-live-p lean4-hover--frame)
-                         (eq (frame-parent lean4-hover--frame) parent))
-                    lean4-hover--frame
-                  (when (frame-live-p lean4-hover--frame) (delete-frame lean4-hover--frame))
-                  (setq lean4-hover--frame (lean4-hover--make-frame parent))))
-         (popup-window (frame-root-window frame))
-         (bg (lean4-hover--color 'default :background "white"))
-         (fg (lean4-hover--color 'default :foreground "black"))
-         (border (lean4-hover--color 'lean4-hover-border-face :foreground fg)))
+  (let* ((frame (setq lean4-hover--frame
+                      (lean4-hover--frame-for lean4-hover--frame (window-frame window)
+                                              lean4-hover--buffer-name)))
+         (popup-window (frame-root-window frame)))
     (with-current-buffer (window-buffer popup-window)
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert text)
         (goto-char (point-min))))
     (set-window-start popup-window 1)
-    ;; The theme may have changed since the last popup.
-    (modify-frame-parameters frame `((background-color . ,bg) (foreground-color . ,fg)
-                                     (font . ,(frame-parameter parent 'font))))
-    (dolist (face '(child-frame-border internal-border))
-      (when (facep face) (set-face-background face border frame)))
-    ;; Size to the text, then place below the term (above if no room).
-    (let* ((size (window-text-pixel-size popup-window nil nil 10000 10000))
-           ;; The side margins, the borders and a character of slack.
-           (margins (+ (* 3 (frame-char-width frame)) 4))
-           (width (min (+ (car size) margins)
-                       (+ (* (+ lean4-hover-max-width 3) (frame-char-width frame)) 4)))
-           (height (min (cdr size)
-                        (* lean4-hover-max-height (frame-char-height frame))))
-           (edges (window-inside-pixel-edges window))
-           (posn (posn-at-point beg window))
-           (xy (and posn (posn-x-y posn)))
-           (line-height (or (cdr (posn-object-width-height posn)) (frame-char-height parent)))
-           (x (+ (nth 0 edges) (or (car xy) 0)))
-           (below (+ (nth 1 edges) (or (cdr xy) 0) line-height))
-           (above (- (+ (nth 1 edges) (or (cdr xy) 0)) height 2))
-           (y (if (or (<= (+ below height) (frame-inner-height parent)) (< above 0)) below above)))
-      (set-frame-size frame width height t)
-      (set-frame-position frame (max 0 (min x (- (frame-inner-width parent) width 2))) y))
+    (lean4-hover--place frame window beg lean4-hover-max-width lean4-hover-max-height)
     (when (overlayp lean4-hover--overlay) (delete-overlay lean4-hover--overlay))
-    (setq lean4-hover--overlay (make-overlay beg end (window-buffer window)))
-    (overlay-put lean4-hover--overlay 'face 'lean4-hover-highlight-face)
-    (overlay-put lean4-hover--overlay 'window window)
-    (overlay-put lean4-hover--overlay 'priority 100)
+    (setq lean4-hover--overlay (lean4-hover--highlight window beg end))
     (setq lean4-hover--shown (list source window beg end))
     (make-frame-visible frame)))
 

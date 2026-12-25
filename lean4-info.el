@@ -37,6 +37,7 @@
 (require 'eglot)
 (require 'magit-section)
 (require 'xref)
+(require 'lean4-peek)
 
 (defgroup lean4-info nil
   "Lean Info."
@@ -56,12 +57,20 @@ This mode is only used in temporary buffers, for fontification."
 (declare-function lean4-adopt-file "lean4-mode")
 (declare-function lean4-abbrev-eldoc-function "lean4-abbrev")
 
+(defvar lean4-info-buffer-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map magit-section-mode-map)
+    (lean4-peek-define-keys map)
+    map)
+  "Keymap of the *Lean Goal* buffer.")
+
 (defun lean4-ensure-info-buffer (buffer)
   "Create BUFFER if it does not exist.
 Also choose settings used for the *Lean Goal* buffer."
   (unless (get-buffer buffer)
     (with-current-buffer (get-buffer-create buffer)
       (magit-section-mode)
+      (use-local-map lean4-info-buffer-map)
       (buffer-disable-undo)
       (add-hook 'window-configuration-change-hook
                 #'lean4--idle-invalidate nil t)
