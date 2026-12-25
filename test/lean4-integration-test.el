@@ -771,5 +771,246 @@ def verso (m : Nat) : Nat := m
       (should (string-match-p "True" (eldoc "opened : " "True"))))))
 
 
+;;;; Changes that Lean offers, proof states, imports
+
+(defmacro lean4-itest-with-file (name contents &rest body)
+  "Visit the test project's file NAME with CONTENTS and run BODY there.
+BODY runs once Lean has processed the whole file."
+  (declare (indent 2) (debug (form form body)))
+  `(progn
+     (skip-unless (executable-find "lake"))
+     (let* ((file (expand-file-name ,name (lean4-itest--project)))
+            (buf (progn (with-temp-file file (insert ,contents))
+                        (find-file-noselect file))))
+       (unwind-protect
+           (with-current-buffer buf
+             (set-window-buffer (selected-window) buf)
+             (run-hooks 'post-command-hook)
+             (lean4-itest--wait-until #'eglot-current-server "server connection")
+             (lean4-itest--wait-for-lean)
+             ,@body)
+         (let ((server (with-current-buffer buf (eglot-current-server))))
+           (with-current-buffer buf (set-buffer-modified-p nil))
+           (kill-buffer buf)
+           (delete-file file)
+           (when server
+             (let ((inhibit-message t))
+               (ignore-errors (eglot-shutdown server)))))))))
+
+(defun lean4-itest--wait-for-lean ()
+  "Wait until Lean has processed the current version of this buffer."
+  (eglot--signal-textDocument/didChange)
+  (jsonrpc-request (eglot-current-server) :textDocument/waitForDiagnostics
+                   (list :uri (plist-get (eglot--TextDocumentIdentifier) :uri)
+                         :version (plist-get (eglot--VersionedTextDocumentIdentifier) :version))
+                   :timeout lean4-itest-timeout)
+  (accept-process-output nil 0.2))
+
+(ert-deftest lean4-itest-accept-suggestion ()
+  "The suggestion of a tactic replaces it, and undo brings it back."
+  (lean4-itest-with-file "Suggest.lean" "\
+example (a b : Nat) (h : a = b) : b = a := by
+  exact?
+
+example (a : Nat) : a + 0 = a := by
+  simp?
+
+example : True := trivial
+"
+    (lean4-itest--goto "exact?")
+    (lean4-accept-suggestion)
+    ;; Which lemma it finds depends on the version of Lean.
+    (should-not (string-search "exact?" (buffer-string)))
+    (should (string-match-p "^  exact .*h" (buffer-string)))
+    (undo-boundary)
+    (let ((last-command nil)) (undo))
+    (should (string-search "\n  exact?\n" (buffer-string)))
+    (lean4-itest--wait-for-lean)
+    (lean4-itest--goto "simp?")
+    (end-of-line)
+    (lean4-accept-suggestion)
+    (should (string-search "\n  simp only [Nat.add_zero]\n" (buffer-string)))
+    (lean4-itest--goto "trivial")
+    (should-error (lean4-accept-suggestion) :type 'user-error)))
+
+(ert-deftest lean4-itest-unsolved-goals-marked ()
+  "The end of an unfinished proof is marked, until it is finished."
+  (lean4-itest-with-file "Unsolved.lean" "\
+theorem t (p q : Prop) (hp : p) (hq : q) : p ∧ q := by
+  constructor
+  · exact hp
+  · have := hp
+
+theorem u : True := trivial
+"
+    (cl-flet ((marks ()
+                (sort (seq-keep (lambda (ov)
+                                  (when (overlay-get ov 'lean4-unsolved-goals)
+                                    (line-number-at-pos (overlay-start ov))))
+                                (overlays-in (point-min) (point-max)))
+                      #'<)))
+      (lean4-itest--wait-until (lambda () (equal (marks) '(4))) "a mark on line 4")
+      (lean4-itest--goto "have := hp")
+      (delete-region (point) (line-end-position))
+      (insert "exact hq")
+      (lean4-itest--wait-for-lean)
+      (lean4-itest--wait-until (lambda () (null (marks))) "no marks"))))
+
+(ert-deftest lean4-itest-import-unknown ()
+  "Names that one module of the project provides get imported."
+  (skip-unless (executable-find "lake"))
+  ;; The server finds modules through their compiled references.
+  (let ((default-directory (lean4-itest--project)))
+    (should (zerop (call-process "lake" nil nil nil "build" "Demo.Helper"))))
+  (lean4-itest-with-file "Unknown.lean" "example : Nat := helper\n"
+    (lean4-import-unknown)
+    (lean4-itest--wait-until
+     (lambda () (string-prefix-p "import Demo.Helper\n" (buffer-string)))
+     "the import")
+    (lean4-itest--wait-for-lean)
+    ;; In batch mode there is no `current-message'.
+    (let (messages)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args) (push (apply #'format format args) messages))))
+        (lean4-import-unknown)
+        (lean4-itest--wait-until
+         (lambda () (member "Lean knows all names in this file" messages))
+         "nothing more to import")))
+    (should (equal (buffer-string) "import Demo.Helper\nexample : Nat := helper\n"))))
+
+(ert-deftest lean4-itest-format-buffer ()
+  "Lean's formatter changes the layout only, where Lean has one."
+  (lean4-itest-with-file "Format.lean" "theorem   t :   True   :=   trivial\n"
+    (skip-unless (eglot-server-capable :documentFormattingProvider))
+    (lean4-format-buffer)
+    (lean4-itest--wait-until (lambda () (equal (buffer-string) "theorem t : True := trivial\n"))
+                             "formatting")))
+
+(ert-deftest lean4-itest-show-imports ()
+  "The tree shows imports, opens and closes, and turns around."
+  (skip-unless (executable-find "lake"))
+  (let ((default-directory (lean4-itest--project)))
+    (should (zerop (call-process "lake" nil nil nil "build" "Demo.Helper" "Demo.User"))))
+  (lean4-itest-with-file "Top.lean" "import Demo.User\n"
+    (save-window-excursion
+      (lean4-show-imports)
+      (with-current-buffer lean4-hierarchy-buffer-name
+        (goto-char (point-min))
+        (should (string-search "▾ Top\n" (buffer-string)))
+        (should (re-search-forward "^  ▸ Demo\\.User" nil t))
+        (lean4-hierarchy-toggle)
+        (should (string-match-p "^  ▾ Demo\\.User.*\n    ▸ Demo\\.Helper" (buffer-string)))
+        (lean4-hierarchy-toggle)
+        (should-not (string-search "Demo.Helper" (buffer-string)))
+        (lean4-hierarchy-toggle)
+        (search-forward "Demo.Helper")
+        (lean4-hierarchy-make-root)
+        (lean4-hierarchy-turn-around)
+        (should (string-match-p "\\`▾ Demo\\.Helper\n  ▸ Demo\\.User" (buffer-string)))
+        (search-forward "Demo.User")
+        (lean4-hierarchy-visit)
+        (should (string-suffix-p "Demo/User.lean" buffer-file-name))
+        (kill-buffer)))))
+
+(ert-deftest lean4-itest-compare-goals ()
+  "The comparison follows the cursor and shows what changed."
+  (lean4-itest-with-file "Compare.lean" "\
+example (a b c : Nat) (h : a = b) (h2 : b = c) : a = c := by
+  rw [h]
+  exact h2
+"
+    (cl-flet ((text () (with-current-buffer lean4-compare-buffer-name (buffer-string))))
+      (save-window-excursion
+        (delete-other-windows)
+        (lean4-itest--goto "rw [h]")
+        (lean4-compare-goals)
+        (lean4-itest--wait-until (lambda () (string-search "goals are the same" (text)))
+                                 "the same goals")
+        (lean4-itest--goto "exact h2")
+        (lean4-compare-refresh)
+        (lean4-itest--wait-until (lambda () (string-search "- ⊢ a = c\n+ ⊢ b = c\n" (text)))
+                                 "the changed target")
+        (should (string-search "\n  h : a = b\n" (text)))
+        (lean4-compare-goals)
+        (should-not lean4-compare--pin)
+        (should-not (get-buffer-window lean4-compare-buffer-name))))))
+
+;;;; Projects
+
+(defmacro lean4-itest-with-commands (&rest body)
+  "Run BODY, answering yes to every question, with the installed Lean.
+In BODY, (finish) waits until the last project command is done and
+returns what was reported."
+  (declare (indent 0) (debug (body)))
+  `(let ((lean4-project--stable (lean4-itest--toolchain))
+         (git-variables '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@example.org"
+                          "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@example.org"))
+         reports)
+     (cl-letf* ((process-environment (append git-variables process-environment))
+                (message-function (symbol-function 'message))
+                ((symbol-function 'y-or-n-p) #'always)
+                ((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (when format (push (apply #'format format args) reports))
+                   (apply message-function format args))))
+       (cl-flet ((finish (regexp)
+                   (lean4-itest--wait-until
+                    (lambda () (seq-find (lambda (report) (string-match-p regexp report)) reports))
+                    regexp)))
+         ,@body))))
+
+(defun lean4-itest--shown-file ()
+  "Return the file that one of the windows shows."
+  (seq-some (lambda (window) (buffer-file-name (window-buffer window))) (window-list)))
+
+(ert-deftest lean4-itest-project-create-and-maintain ()
+  "Create a project, download it, use it as a dependency, and clean it."
+  (skip-unless (and (executable-find "lake") (executable-find "git")))
+  (let* ((parent (file-name-as-directory (make-temp-file "lean4-itest-new-" t)))
+         (library (expand-file-name "mylib" parent))
+         (copy (expand-file-name "copy" parent))
+         (default-directory parent))
+    (unwind-protect
+        ;; The files visited along the way need no server.
+        (cl-letf (((symbol-function 'eglot-ensure) #'ignore))
+          (save-window-excursion
+            (lean4-itest-with-commands
+              (lean4-project-create library nil)
+              (finish "\\`Created mylib")
+              (should (equal (lean4-itest--shown-file) (expand-file-name "Mylib.lean" library)))
+              (should (file-directory-p (expand-file-name ".lake/build" library)))
+              (should (equal (let ((default-directory library))
+                               (process-lines "git" "log" "--format=%s"))
+                             '("Initial commit")))
+              (cl-letf (((symbol-function 'read-directory-name) (lambda (&rest _) library)))
+                (should-error (lean4-project--read-new-directory "") :type 'user-error))
+              ;; Download it.
+              (lean4-project-clone library copy)
+              (finish "\\`Downloaded copy")
+              (should (equal (lean4-itest--shown-file) (expand-file-name "Mylib.lean" copy)))
+              (set-window-buffer (selected-window)
+                                 (find-file-noselect (expand-file-name "Mylib.lean" copy)))
+              (set-buffer (window-buffer))
+              ;; Depend on the first, and update it.
+              (with-temp-file (expand-file-name "lakefile.toml" copy)
+                (insert (format "name = \"copy\"\n\n[[require]]\nname = \"mylib\"\ngit = %S\n\n[[lean_lib]]\nname = \"Mylib\"\n"
+                                library)))
+              (let ((default-directory copy))
+                (should (zerop (call-process "lake" nil nil nil "update"))))
+              (should (equal (mapcar (lambda (p) (plist-get p :name))
+                                     (lean4-project--manifest copy))
+                             '("mylib")))
+              (lean4-project-update-dependency "mylib")
+              (finish "\\`Updated mylib\\'")
+              (lean4-project-clean)
+              (finish "\\`Removed what was built\\'")
+              ;; Failures say so.
+              (lean4-project-update-dependency "nosuchpackage")
+              (finish "\\`Updated nosuchpackage: failed"))))
+      (dolist (buffer (buffer-list))
+        (when (string-prefix-p parent (or (buffer-file-name buffer) ""))
+          (kill-buffer buffer)))
+      (delete-directory parent t))))
+
 (provide 'lean4-integration-test)
 ;;; lean4-integration-test.el ends here

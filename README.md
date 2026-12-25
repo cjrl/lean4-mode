@@ -60,11 +60,17 @@ go to the kill ring.
 | `/` `?`, `n` `N`          | search                                         |
 | `v` `V`, `y`              | select and copy (`yy`, `yw`, `yt` for a term)  |
 | `K`, `RET`                | show the type; again inside it to go deeper    |
+| `RET` on a link           | click it: a "Try this", a message's place      |
+| `s`, `S`                  | select a term for widgets (see below), unselect all |
 | `gd`                      | go to the definition, or to where a hypothesis was introduced |
 | `za`, `TAB`               | fold a section                                 |
 | `P`, `A`, `c`             | pin, all messages, copy goals to a comment     |
 | `+` `-`                   | bigger and smaller text                        |
 | `q`, `ESC`                | close the innermost hover                      |
+
+`s` is shift-click in VS Code: `conv?`, `calc` and other widgets act on the
+terms you select. It takes the term under the cursor, or, after `v`, the
+smallest one that holds the selected text. `s` again unselects it.
 
 Without evil, Emacs's keys work too: `C-n` `C-p` `C-f` `C-b` `M-f` `M-b`
 `C-a` `C-e` `M-<` `M->` `C-v` `M-v` `C-s` `C-r` `C-SPC` `M-w`. Set
@@ -180,6 +186,42 @@ when you type a character that can't continue them. `\<>`, `\norm`,
 with evil, key-chord and any completion UI, and in the minibuffer and
 Isearch too.
 
+## Changing code
+
+- **Try this.** `C-c C-t` applies the suggestion on the current line, as
+  from `simp?` or `exact?`. If there are several it takes the first;
+  `C-u C-c C-t` lets you choose.
+- **Missing imports.** `C-c C-u` imports the modules of all names in the
+  file that Lean doesn't know, where only one module has them.
+- **Other fixes.** `C-c C-x` lists what Lean offers at point: the modules
+  of an unknown name, a skeleton for an instance, and so on.
+- **Rename.** `C-c C-e` renames the name at point in the whole project.
+- **Format.** `C-c C-q` formats the file, with Lean 4.38 or newer.
+
+## Comparing proof states
+
+`C-c C-v` pins the goals at point. A buffer then shows how the goals at the
+cursor differ from them, wherever you move: hypotheses that are gone or new,
+and the words that changed in the others. `C-c C-v` again ends it, and
+`C-u C-c C-v` pins the goals at point instead.
+
+## Projects
+
+- `C-c C-y` shows what the file imports, as a tree. `TAB` opens a module,
+  `RET` visits it, `t` turns the tree around to what imports it, and `r`
+  starts it from the module at point. It covers modules that were built when
+  Lean started; `C-c C-r` restarts it.
+- `M-x lean4-project-create` makes a project, with Mathlib or without, and
+  `M-x lean4-project-clone` downloads one.
+- `M-x lean4-project-select-version` changes the project's version of Lean,
+  `M-x lean4-project-update-dependency` updates a dependency, and
+  `M-x lean4-project-clean` removes what was built.
+- `C-c C-b` runs `lake build` with clickable errors.
+  `M-x lean4-lake-cache-get` fetches the Mathlib cache, and
+  `M-x lean4-project-cache-get-file` only what the current file needs.
+- When imports go stale, or Lean stops processing a file, a header line
+  offers to restart it.
+
 ## And also
 
 - **Speed.** While a 1500-line Mathlib file elaborates, Emacs spends about
@@ -194,10 +236,9 @@ Isearch too.
   signatures. `TAB` cycles the alternatives.
 - **Goals in a buffer.** `C-c C-i` shows goals and messages in a plain
   Emacs buffer, which also works in a terminal, with goal diffs and `M-.`
-  on any term. A ✓ in the fringe marks each finished proof.
-- **Projects.** `C-c C-b` runs `lake build` with clickable errors,
-  `M-x lean4-lake-cache-get` fetches the Mathlib cache, and when imports go
-  stale, or Lean stops processing a file, a header line offers to restart it.
+  on any term.
+- **Finished and unfinished proofs.** A ✓ in the fringe marks each finished
+  proof, and a ⚒ after its last line one that leaves goals unsolved.
 - **Progress.** While Lean works through a file, a thin bar in the fringe
   marks the lines still to go and the mode line shows how far along it is
   (`Lean 4 ⋯64%`).
@@ -253,6 +294,13 @@ in `*Completions*` and the echo area. Optionally:
 | `C-c C-p` | peek at the definition (evil: `gK`)             |
 | `C-c C-o` | show the definition in another window (evil: `gD`) |
 | `C-x 4 .` | go to the definition in another window         |
+| `C-c C-t` | accept "Try this"                              |
+| `C-c C-x` | list Lean's fixes at point                     |
+| `C-c C-u` | import unknown names                           |
+| `C-c C-e` | rename                                         |
+| `C-c C-q` | format the file                                |
+| `C-c C-v` | compare goals with those at point              |
+| `C-c C-y` | show imports, as a tree                        |
 | `C-c C-k` | how to type the symbol at point                |
 | `C-c C-l` | list diagnostics                               |
 | `C-c C-b` | `lake build`                                   |
@@ -290,6 +338,7 @@ Bind `lean4-infoview-toggle` to a key you like; it has none by default.
 | `lean4-input-method`              | `abbrev`              | `quail` for the old input method            |
 | `lean4-send-changes-delay`        | `0.1`                 | seconds before edits reach Lean             |
 | `lean4-show-goals-accomplished`   | `t`                   | the ✓ fringe marks                          |
+| `lean4-show-unsolved-goals`       | `" ⚒"`                | text after the last line of an unfinished proof; `nil` for none |
 | `lean4-show-file-progress`        | `both`                | `fringe`, `mode-line` or `nil` for progress |
 | `lean4-hover-popup`               | `mouse`               | `point`, `both` or `nil` for hover popups   |
 | `lean4-hover-delay`               | `0.5`                 | seconds before a hover popup appears        |

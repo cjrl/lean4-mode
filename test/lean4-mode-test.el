@@ -2714,5 +2714,132 @@ end Foo
     (should (equal (string-trim (buffer-substring-no-properties (region-beginning) (region-end)))
                    "/-- Doc of a. -/\n@[simp] theorem a : True := by\n  trivial"))))
 
+;;;; Marks on unfinished proofs
+
+(ert-deftest lean4-test-unsolved-goals-line ()
+  "The mark goes on the last line of the proof, not of Flymake's range."
+  (cl-flet ((line (start end &optional character)
+              (lean4-markers--unsolved-line
+               (list :range (list :start (list :line start :character 0)
+                                  :end (list :line start :character 9))
+                     :fullRange (list :start (list :line start :character 0)
+                                      :end (list :line end :character (or character 3)))))))
+    (should (= 5 (line 2 5)))
+    ;; Ending before the first character of a line leaves that line out.
+    (should (= 4 (line 2 5 0)))
+    (should (= 2 (line 2 2 0)))))
+
+(ert-deftest lean4-test-unsolved-goals-marks ()
+  "Marks are drawn at the ends of lines, and can be turned off."
+  (with-temp-buffer
+    (insert "theorem a := by\n  skip\n\ntheorem b := by\n  skip\n")
+    (let ((lean4-show-unsolved-goals " !")
+          (diagnostic (lambda (line)
+                        (list :leanTags [1] :range
+                              (list :start (list :line line :character 0)
+                                    :end (list :line line :character 6))))))
+      (cl-flet ((marks () (sort (mapcar #'overlay-start
+                                        (seq-filter (lambda (ov) (overlay-get ov 'lean4-unsolved-goals))
+                                                    (overlays-in (point-min) (point-max))))
+                                #'<)))
+        (lean4-markers-accumulate (vector (funcall diagnostic 1) (funcall diagnostic 4)) nil 1)
+        (lean4-markers-update-unsolved-goals)
+        (should (equal (marks) (list (save-excursion (goto-char 1) (line-end-position 2))
+                                     (save-excursion (goto-char 1) (line-end-position 5)))))
+        (setq lean4-show-unsolved-goals nil)
+        (lean4-markers-update-unsolved-goals)
+        (should-not (marks))))))
+
+;;;; Suggestions
+
+(ert-deftest lean4-test-suggestions-are-not-imports ()
+  "Fixes for unknown names are not taken for suggestions."
+  (cl-flet ((p (title &optional (kind "quickfix") (edit '(:documentChanges [])))
+              (lean4-actions--suggestion-p (list :title title :kind kind :edit edit))))
+    (should (p "Try this: simp only [foo]"))
+    (should (p "Remove unused variable"))
+    (should-not (p "Import Foo.bar from Foo"))
+    (should-not (p "Change to Foo.bar"))
+    (should-not (p "Import all unambiguous unknown identifiers" "quickfix" nil))
+    (should-not (p "Generate a skeleton" "refactor"))))
+
+(ert-deftest lean4-test-accept-suggestion-first-or-chosen ()
+  "The first suggestion is applied; a prefix argument asks."
+  (let ((actions (mapcar (lambda (title) (list :title title :kind "quickfix" :edit '(:changes nil)))
+                         '("Try this: a" "Try this: b" "Try this: b")))
+        done)
+    (cl-letf (((symbol-function 'lean4-actions--suggestions) (lambda () actions))
+              ((symbol-function 'eglot-current-server) #'ignore)
+              ((symbol-function 'eglot-execute) (lambda (_server action) (setq done action)))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _) (nth 2 (all-completions "" table)))))
+      (lean4-accept-suggestion)
+      (should (eq done (nth 0 actions)))
+      (lean4-accept-suggestion t)
+      ;; Titles can be the same: the third, not the second.
+      (should (eq done (nth 2 actions))))))
+
+;;;; Comparing goals
+
+(ert-deftest lean4-test-compare-lcs ()
+  "Comparisons keep the order and what both have."
+  (cl-flet ((ops (a b) (mapconcat (pcase-lambda (`(,op . ,x)) (format "%s%c" op x))
+                                  (lean4-compare--lcs (vconcat a) (vconcat b)) "")))
+    (should (equal (ops "abc" "abc") "=a=b=c"))
+    (should (equal (ops "abc" "axc") "=a-b+x=c"))
+    (should (equal (ops "" "ab") "+a+b"))
+    (should (equal (ops "ab" "") "-a-b"))
+    (should (equal (ops "aa" "a") "=a-a"))
+    (should (equal (ops "xaby" "xbay") "=x-a=b+a=y"))))
+
+(ert-deftest lean4-test-compare-goal ()
+  "A changed hypothesis stands beside its new version, its words marked."
+  (let ((ops (lean4-compare--goal "a b : ℕ\nh : a = b\nk : p ∧\n    q\n⊢ a = 1"
+                                  "a b : ℕ\nh : a = c\nk : p ∧\n    q\nn : ℕ\n⊢ a = 1")))
+    (should (equal (mapcar #'car ops) '(= - + = + =)))
+    (should (equal (cdr (nth 1 ops)) "h : a = b"))
+    (should (equal (cdr (nth 2 ops)) "h : a = c"))
+    (should (equal (cdr (nth 3 ops)) "k : p ∧\n    q"))
+    (should (eq (get-text-property 8 'lean4-compare (cdr (nth 2 ops)))
+                'lean4-compare-added-word))
+    (should-not (get-text-property 0 'lean4-compare (cdr (nth 2 ops))))))
+
+(ert-deftest lean4-test-compare-matches-goals ()
+  "Goals are paired by equality, then by case, then in order."
+  (should (equal (lean4-compare--match-goals '("case a\n⊢ p" "case b\n⊢ q") '("case b\n⊢ r"))
+                 '(("case b\n⊢ q" . "case b\n⊢ r") ("case a\n⊢ p"))))
+  (should (equal (lean4-compare--match-goals '("⊢ p") '("⊢ q" "⊢ p"))
+                 '((nil . "⊢ q") ("⊢ p" . "⊢ p"))))
+  (should (equal (lean4-compare--match-goals nil '("⊢ q")) '((nil . "⊢ q")))))
+
+;;;; Projects
+
+(ert-deftest lean4-test-project-commands ()
+  "New projects start with the right version of Lean, safely quoted."
+  (should (string-prefix-p "lake \\+leanprover/lean4\\:stable init my\\ project && lake update && lake build && "
+                           (lean4-project--create-command "my project" nil)))
+  (should (string-match-p " init p math && lake update && lake exe cache get && lake build && "
+                          (lean4-project--create-command "p" t))))
+
+(ert-deftest lean4-test-project-installed-toolchains ()
+  "Elan's list is read without its notes."
+  (cl-letf (((symbol-function 'executable-find) #'identity)
+            ((symbol-function 'process-lines-ignore-status)
+             (lambda (&rest _) '("leanprover/lean4:v4.38.0 (default)" "local" "no installed toolchains"
+                                 "leanprover/lean4:v4.37.0 (resolved from default)"))))
+    (should (equal (lean4-project--installed-toolchains)
+                   '("leanprover/lean4:v4.38.0" "local" "leanprover/lean4:v4.37.0")))))
+
+(ert-deftest lean4-test-new-keys ()
+  "The commands that change code or show proof states have keys."
+  (pcase-dolist (`(,key . ,command)
+                 '(("C-c C-t" . lean4-accept-suggestion) ("C-c C-x" . eglot-code-actions)
+                   ("C-c C-u" . lean4-import-unknown) ("C-c C-e" . eglot-rename)
+                   ("C-c C-q" . lean4-format-buffer) ("C-c C-v" . lean4-compare-goals)
+                   ("C-c C-y" . lean4-show-imports)))
+    (should (eq (lookup-key lean4-mode-map (kbd key)) command)))
+  (should (eq (lookup-key lean4-infoview-keys-mode-map "s") 'lean4-infoview-select))
+  (should (eq (lookup-key lean4-infoview-keys-mode-map (kbd "RET")) 'lean4-infoview-activate)))
+
 (provide 'lean4-mode-test)
 ;;; lean4-mode-test.el ends here
