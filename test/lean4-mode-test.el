@@ -1044,6 +1044,29 @@ no language server is started."
     (lean4-test-type "\"\\forall")
     (should (equal (buffer-string) "\"∀"))))
 
+(ert-deftest lean4-test-abbrev-survives-prompt-rewriting ()
+  "Ivy writes its prompt anew, just before the input, after each key."
+  (cl-letf (((symbol-function 'minibufferp) #'always))
+    (with-temp-buffer
+      (insert "Find: ")
+      (lean4-abbrev-mode 1)
+      (let ((end (point-marker)))
+        (cl-flet ((type (keys)
+                    (dolist (key (split-string keys "" t))
+                      (lean4-test-type key)
+                      (save-excursion
+                        (goto-char (point-min))
+                        (delete-region (point-min) end)
+                        (insert "(1/9) Find: ")
+                        (set-marker end (point))))))
+          (type "\\alpha")
+          (should (equal (buffer-string) "(1/9) Find: α"))
+          (type " \\le x")
+          (should (equal (buffer-string) "(1/9) Find: α ≤ x"))
+          (delete-region end (point))
+          (type "\\<>x")
+          (should (equal (buffer-string) "(1/9) Find: ⟨x⟩")))))))
+
 ;;;; Typing hint
 
 (ert-deftest lean4-test-typing-hint ()

@@ -105,7 +105,7 @@ nowhere."
                  (const :tag "Everywhere" t)
                  (const :tag "Nowhere" nil)))
 
-(defcustom lean4-abbrev-lean-modes '(lean4-mode lean4-info-mode lean-search-results-mode)
+(defcustom lean4-abbrev-lean-modes '(lean4-mode lean4-info-mode lean4-find-results-mode)
   "Major modes whose minibuffer prompts and searches get abbreviations.
 See `lean4-abbrev-elsewhere'."
   :type '(repeat symbol))
@@ -223,9 +223,13 @@ The value is t if the prefix is the proper prefix of a longer one.")
 (defun lean4-abbrev--begin (pos)
   "Start tracking an abbreviation whose leader is at POS."
   (lean4-abbrev--cancel)
-  (setq lean4-abbrev--start (copy-marker pos)
-        lean4-abbrev--end (copy-marker (1+ pos) t)
-        lean4-abbrev--overlay (make-overlay pos (1+ pos) nil nil t))
+  ;; In a prompt, text inserted at the leader goes before it: ivy writes its
+  ;; prompt anew, right before the input, after each key.  Elsewhere it is
+  ;; part of the abbreviation, as when a completion replaces it.
+  (let ((prompt (minibufferp)))
+    (setq lean4-abbrev--start (copy-marker pos prompt)
+          lean4-abbrev--end (copy-marker (1+ pos) t)
+          lean4-abbrev--overlay (make-overlay pos (1+ pos) nil prompt t)))
   (overlay-put lean4-abbrev--overlay 'face 'lean4-abbrev-pending-face))
 
 (defun lean4-abbrev--cancel ()

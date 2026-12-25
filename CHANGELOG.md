@@ -95,6 +95,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- An abbreviation typed first in an ivy prompt, such as `\alpha` in
+  `counsel-rg`, now becomes its symbol, as it already did after other text.
 - The pinned statement no longer flickers when scrolling fast through
   short declarations: it is hidden above `lean4-sticky-fast-scroll` lines
   per second (20) and comes back once the scrolling slows or stops.
@@ -294,7 +296,7 @@ about 45 ms, and the JSON the server sends from 7.8 MB to 3.4 MB (5.0 to
     is never touched.
 - **Abbreviations in the minibuffer and isearch** (`lean4-abbrev-global-mode`,
   enabled by `lean4-mode`): prompts opened from Lean buffers, the goal
-  buffer or `lean-search` results, and isearch (including evil's `/`),
+  buffer or `lean4-find` results, and isearch (including evil's `/`),
   convert abbreviations as you type. Controlled by `lean4-abbrev-elsewhere`
   (`lean`, `t` or `nil`). `lean4-abbrev-convert-string` applies the same
   rules to a string.
