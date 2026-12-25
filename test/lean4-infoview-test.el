@@ -446,5 +446,70 @@ WHAT describes the condition in failure messages."
     (replace-match "  exact?")
     (set-buffer-modified-p nil)))
 
+;;;; Selecting for widgets, and clicking from the keyboard
+
+(defconst lean4-ivtest--widget-source "\
+import Lean
+open Lean Widget
+
+@[widget_module] def countSelected : Widget.Module where
+  javascript := \"
+    import * as React from 'react'
+    export default function (props) {
+      return React.createElement('p', null, 'selected: ' + props.selectedLocations.length)
+    }\"
+
+show_panel_widgets [countSelected]
+
+example (a b : Nat) (h : a = b) : b + 0 = a := by
+  simp?
+  exact h.symm
+"
+  "A file with a widget that acts on selected terms, as `conv?' does.")
+
+(ert-deftest lean4-ivtest-select-and-click ()
+  "s selects the term at the cursor for widgets, and RET clicks a suggestion."
+  (lean4-ivtest-with-infoview
+    (let* ((file (expand-file-name "Select.lean" (lean4-itest--project)))
+           (other (progn (with-temp-file file (insert lean4-ivtest--widget-source))
+                         (find-file-noselect file))))
+      (unwind-protect
+          (with-current-buffer other
+            (set-window-buffer (selected-window) other)
+            (run-hooks 'post-command-hook)
+            (lean4-itest--wait-until #'eglot-current-server "server for Select.lean")
+            (lean4-itest--goto "simp?")
+            (run-hooks 'post-command-hook)
+            (lean4-infoview-send-cursor)
+            (lean4-ivtest-wait-for "leanKeys.text().includes('selected: 0')" "the widget")
+            ;; The term under the cursor.
+            (should (lean4-ivtest-eval "leanKeys.caretTo('b + 0 = a')"))
+            (lean4-ivtest-key "s")
+            (lean4-ivtest-wait-for "leanKeys.text().includes('selected: 1')" "a selected term")
+            (should (equal "b" (lean4-ivtest-eval
+                                "document.querySelector('.highlight-selected').innerText")))
+            ;; The same key unselects.
+            (lean4-ivtest-key "s")
+            (lean4-ivtest-wait-for "leanKeys.text().includes('selected: 0')" "no selected term")
+            ;; The smallest term around selected text.
+            (lean4-ivtest-key "v" "l" "l" "l" "l" "s")
+            (lean4-ivtest-wait-for "leanKeys.text().includes('selected: 1')" "a larger term")
+            (should (equal "b + 0" (lean4-ivtest-eval
+                                    "document.querySelector('.highlight-selected').innerText.replace(/\\u00a0/g, ' ')")))
+            ;; A hypothesis, by its name; then none.
+            (should (lean4-ivtest-eval "leanKeys.caretTo('h : a = b')"))
+            (lean4-ivtest-key "s")
+            (lean4-ivtest-wait-for "leanKeys.text().includes('selected: 2')" "the hypothesis")
+            (lean4-ivtest-key "S")
+            (lean4-ivtest-wait-for "leanKeys.text().includes('selected: 0')" "nothing selected")
+            ;; RET on the suggestion of `simp?'.
+            (lean4-ivtest-wait-for "leanKeys.caretTo('simp only')" "the suggestion")
+            (lean4-ivtest-key "Enter")
+            (lean4-itest--wait-until (lambda () (string-search "\n  simp only [" (buffer-string)))
+                                     "the suggestion in the code"))
+        (with-current-buffer other (set-buffer-modified-p nil))
+        (kill-buffer other)
+        (delete-file file)))))
+
 (provide 'lean4-infoview-test)
 ;;; lean4-infoview-test.el ends here

@@ -6,7 +6,10 @@
 // The cursor stands on a character of the page's text.  Lines are the
 // lines as laid out on screen.  K or RET shows the type of the term under
 // the cursor, as in a source buffer; inside a hover the cursor moves over
-// the hover's text.
+// the hover's text.  RET on a link or button, such as a suggestion of
+// "Try this", clicks it.  s selects the term under the cursor for widgets
+// such as `conv?', as shift-click does, or the smallest term that holds
+// the text selected with v; S unselects all.
 //
 // `leanKeys.key(NAME, COUNT)' is the single entry point, from Emacs and
 // from the page's own key handler.  NAME is a Vim key ("j", "gg", "yiw",
@@ -186,6 +189,93 @@ function termAt(c) {
     return c?.node.parentElement?.closest(HOVERABLE) ?? null
 }
 
+// Something to click at C: a link or a button, but not a term, or null.
+const CLICKABLE = 'a, button, .link.pointer'
+function clickableAt(c) {
+    return c?.node.parentElement?.closest(CLICKABLE) ?? null
+}
+
+// Do what RET does at the cursor: click a link, or else show the type.
+// In "[apply] simp only [foo]" only [apply] is a link; RET on the rest,
+// which has no type to show, means it too.
+function activate() {
+    const i = current()
+    if (i < 0) return 0
+    const c = layout().chars[i]
+    let link = clickableAt(c)
+    if (!link && !termAt(c)) {
+        const links = new Set(lineOf(i).chars.map(clickableAt).filter(Boolean))
+        if (links.size === 1) [link] = links
+    }
+    if (!link) return openHover()
+    link.click()
+    return true
+}
+
+// The first and last index of the selection, or of the cursor's character.
+function selectedRange(chars, i) {
+    const a = anchor ? chars.findIndex(c => c.node === anchor.node && c.offset === anchor.offset) : i
+    if (a < 0) return [i, i]
+    let [from, to] = a <= i ? [a, i] : [i, a]
+    if (anchor && linewise) {
+        const { lines } = layout()
+        from = lines[chars[from].line].chars[0].index
+        const last = lines[chars[to].line].chars
+        to = last[last.length - 1].index
+    }
+    return [from, to]
+}
+
+// Select EL for widgets, or unselect it.  Shift-click is the infoview's
+// own way to; it reaches the nearest thing around EL that can be selected.
+// Return whether that changed what is selected.
+async function toggleSelected(el) {
+    const selected = () => [...document.querySelectorAll('.highlight-selected')]
+    const before = selected()
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, shiftKey: true }))
+    for (let n = 0; n < 20; n++) {
+        const now = selected()
+        if (now.length !== before.length || now.some((e, k) => e !== before[k])) return true
+        await new Promise(r => setTimeout(r, 25))
+    }
+    return false
+}
+
+async function selectTerm() {
+    const { chars } = layout()
+    const i = current()
+    if (i < 0) return false
+    const [from, to] = selectedRange(chars, i)
+    let el = chars[from].node.parentElement
+    if (anchor) {
+        // The smallest term that holds all of the selected text.  Blanks
+        // at its ends belong to no term, or to a larger one.
+        let a = from, b = to
+        while (a < b && !plain(chars[a].ch).trim()) a++
+        while (b > a && !plain(chars[b].ch).trim()) b--
+        el = termAt(chars[a])
+        while (el && !el.contains(chars[b].node)) el = el.parentElement?.closest(HOVERABLE) ?? null
+        anchor = null
+        window.getSelection().removeAllRanges()
+        render()
+        if (!el) return false
+    } else {
+        el = termAt(chars[i]) ?? el
+    }
+    return toggleSelected(el)
+}
+
+function unselectAll() {
+    let found = false
+    for (const el of document.querySelectorAll('[data-vscode-context]')) {
+        const id = JSON.parse(el.dataset.vscodeContext).selectedLocationsId
+        if (!id) continue
+        found = true
+        void window.leanInfoviewApi?.clickedContextMenu({ entry: 'unselectAll', id })
+    }
+    return found
+}
+
 function render(scroll = false) {
     document.querySelectorAll('.' + TERM_CLASS).forEach(e => e.classList.remove(TERM_CLASS))
     if (mode !== 'text') {
@@ -241,13 +331,7 @@ function select(chars, i) {
     const sel = window.getSelection()
     const a = chars.findIndex(c => c.node === anchor.node && c.offset === anchor.offset)
     if (a < 0) { anchor = null; sel.removeAllRanges(); return }
-    let [from, to] = a <= i ? [a, i] : [i, a]
-    if (linewise) {
-        const { lines } = layout()
-        from = lines[chars[from].line].chars[0].index
-        const last = lines[chars[to].line].chars
-        to = last[last.length - 1].index
-    }
+    const [from, to] = selectedRange(chars, i)
     sel.setBaseAndExtent(chars[from].node, chars[from].offset, chars[to].node, chars[to].offset + chars[to].len)
 }
 
@@ -443,7 +527,9 @@ const textKeys = {
         return copy(sel)
     },
     K: () => openHover(),
-    Enter: () => openHover(),
+    Enter: () => activate(),
+    s: () => selectTerm(),
+    S: () => unselectAll(),
     gd() {
         const { chars } = layout()
         const i = current()
@@ -516,6 +602,7 @@ const termKeys = {
     K: () => leanKeys.hover(), Enter: () => leanKeys.hover(),
     Escape: () => leanKeys.close(), q: () => leanKeys.close(),
     gd: () => leanKeys.gotoDefinition(), y: () => leanKeys.copy(),
+    s: () => leanKeys.select(), S: () => unselectAll(),
     Tab: () => leanKeys.toggleFold(), za: () => leanKeys.toggleFold(),
 }
 const actions = {
@@ -541,6 +628,12 @@ leanKeys.key = (name, count = 1) => {
     if (motions[name]) return move(name, n)
     if (textKeys[name]) return textKeys[name]()
     return undefined
+}
+
+// Select the current term of term mode for widgets, or unselect it.
+leanKeys.select = () => {
+    const el = leanKeys.element()
+    return el ? toggleSelected(el) : false
 }
 
 leanKeys.search = (query, backward = false) => {
