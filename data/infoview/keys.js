@@ -15,6 +15,7 @@
 //   za, TAB   fold / unfold a section       P       pin these goals
 //   A         all messages                  E       expected type
 //   c         copy goals to a comment in the buffer
+//   s         select the term for widgets    S       unselect all
 
 const HOVERABLE = '[data-has-tooltip-on-hover]'
 const CURSOR_CLASS = 'lean4-kbd-cursor'
@@ -200,6 +201,10 @@ const leanKeys = {
     },
     current() {
         return current?.isConnected ? plain(current.innerText) : undefined
+    },
+    element() {
+        ensure()
+        return current
     },
     depth() {
         return document.querySelectorAll('.tooltip').length

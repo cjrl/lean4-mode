@@ -1234,6 +1234,9 @@ COMMAND does what the key NAME does in the infoview, with a count."
  (lean4-infoview-recenter "zz" "Scroll the infoview to put the cursor in the middle.")
  (lean4-infoview-scroll-cursor-top "zt" "Scroll the infoview to put the cursor at the top.")
  (lean4-infoview-scroll-cursor-bottom "zb" "Scroll the infoview to put the cursor at the bottom.")
+ (lean4-infoview-activate "Enter"
+  "Click the link at the infoview's cursor, such as a \"Try this\", or show the type.")
+ (lean4-infoview-unselect-all "S" "Unselect all terms selected for widgets.")
  (lean4-infoview-show-type "K" "Show the type of the term at the infoview's cursor.")
  (lean4-infoview-fold "za" "Fold or unfold the section at the infoview's cursor.")
  (lean4-infoview-definition "gd" "Go to the definition of the term at the infoview's cursor."))
@@ -1254,6 +1257,15 @@ COMMAND does what the key NAME does in the infoview, with a count."
   (interactive)
   (setq lean4-infoview--selecting nil)
   (lean4-infoview--key "Escape"))
+
+(defun lean4-infoview-select ()
+  "Select the term at the infoview's cursor for widgets, or unselect it.
+This is shift-click in VS Code: `conv?', `calc' and other widgets act on
+the selected terms.  If text is selected (with v), select the smallest
+term that holds it."
+  (interactive)
+  (setq lean4-infoview--selecting nil)
+  (lean4-infoview--key "s"))
 
 (defun lean4-infoview-yank (count)
   "Copy the selection, or the text a motion read next covers, to the kill ring.
@@ -1327,7 +1339,8 @@ QUERY ignores case unless it has upper case letters."
     ("z z" . lean4-infoview-recenter) ("z t" . lean4-infoview-scroll-cursor-top)
     ("z b" . lean4-infoview-scroll-cursor-bottom) ("z a" . lean4-infoview-fold)
     ("TAB" . lean4-infoview-fold)
-    ("K" . lean4-infoview-show-type) ("RET" . lean4-infoview-show-type)
+    ("K" . lean4-infoview-show-type) ("RET" . lean4-infoview-activate)
+    ("s" . lean4-infoview-select) ("S" . lean4-infoview-unselect-all)
     ("q" . lean4-infoview-escape) ("<escape>" . lean4-infoview-escape)
     ("g d" . lean4-infoview-definition)
     ("v" . lean4-infoview-visual) ("V" . lean4-infoview-visual-line)
@@ -1342,7 +1355,7 @@ QUERY ignores case unless it has upper case letters."
   "Vim's keys in the infoview, for evil and for the buffer itself.")
 
 (defconst lean4-infoview--read-only-keys
-  '("x" "X" "i" "I" "a" "o" "O" "s" "S" "p" "d" "D" "r" "R" "u" "C")
+  '("x" "X" "i" "I" "a" "o" "O" "p" "d" "D" "r" "R" "u" "C")
   "Evil's editing keys, which would edit the xwidget buffer's placeholder.
 In the infoview they say it is read-only, as in any read-only buffer.")
 
