@@ -1974,6 +1974,44 @@ so responses are delimited by their Content-Length."
   (should (equal (substring-no-properties (lean4-hover-render "a\n***\nb" 10))
                  (concat "a\n" (make-string 10 ?─) "\nb"))))
 
+(ert-deftest lean4-test-hover-leaves-drags-alone ()
+  "A drag over Lean code keeps the mouse, and tracking ends with it."
+  (let ((before (default-value 'track-mouse))
+        (binding (lookup-key special-event-map [mouse-movement]))
+        (lean4-hover-popup 'mouse)
+        (lean4-hover--tracking nil)
+        (lean4-hover--resting nil)
+        (lean4-hover--rest-timer nil))
+    (with-temp-buffer
+      (insert "theorem foo")
+      (setq-local lean4-hover-mode t)
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (unwind-protect
+            (progn
+              ;; Resting on a term tracks the mouse...
+              (lean4-hover--help-echo (selected-window) nil 2)
+              (should lean4-hover--tracking)
+              (should (default-value 'track-mouse))
+              (lean4-hover-hide)
+              (should (equal (default-value 'track-mouse) before))
+              ;; ... but not during a drag.
+              (track-mouse
+                (lean4-hover--help-echo (selected-window) nil 2)
+                (should-not lean4-hover--tracking)
+                (should (equal (lookup-key special-event-map [mouse-movement]) binding)))
+              (should (equal (default-value 'track-mouse) before))
+              ;; A press in the popup stops tracking, but keeps the popup.
+              (lean4-hover--help-echo (selected-window) nil 2)
+              (cl-letf (((symbol-function 'lean4-hover--popup-frame-p) #'always)
+                        (last-input-event
+                         `(down-mouse-1 (,(selected-window) 1 (0 . 0) 0))))
+                (lean4-hover--pre-command)
+                (should lean4-hover--resting)
+                (should-not lean4-hover--tracking)
+                (should (equal (default-value 'track-mouse) before))))
+          (lean4-hover-hide))))))
+
 (ert-deftest lean4-test-hover-contents-string ()
   (should (equal (lean4-hover--contents-string "x") "x"))
   (should (equal (lean4-hover--contents-string '(:kind "markdown" :value "y")) "y"))

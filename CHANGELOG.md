@@ -95,6 +95,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- Selecting text with the mouse in a Lean file no longer gets stuck, nor
+  leaves mouse tracking on for the rest of the session, which made every
+  mouse movement a command.
 - An abbreviation typed first in an ivy prompt, such as `\alpha` in
   `counsel-rg`, now becomes its symbol, as it already did after other text.
 - The pinned statement no longer flickers when scrolling fast through
