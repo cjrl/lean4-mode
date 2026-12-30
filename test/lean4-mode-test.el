@@ -1457,6 +1457,23 @@ so responses are delimited by their Content-Length."
                           "\r\n" (or body "")))
         1)))
 
+(ert-deftest lean4-test-infoview-quits-without-asking ()
+  "Neither the server nor its connections make Emacs ask before exiting."
+  (lean4-test-with-infoview-server
+    (let ((client (make-network-process
+                   :name "test-http" :host "127.0.0.1" :noquery t
+                   :service (process-contact lean4-infoview--server :service)))
+          (ours (lambda () (seq-filter (lambda (p) (string-prefix-p "lean4-infoview" (process-name p)))
+                                       (process-list))))
+          (deadline (+ (float-time) 5)))
+      (unwind-protect
+          (progn
+            (while (and (< (length (funcall ours)) 2) (< (float-time) deadline))
+              (accept-process-output nil 0.02))
+            (should (= (length (funcall ours)) 2))
+            (should-not (seq-some #'process-query-on-exit-flag (funcall ours))))
+        (delete-process client)))))
+
 (ert-deftest lean4-test-infoview-several-requests-per-connection ()
   "Requests sent together, or split across packets, are all answered."
   (lean4-test-with-infoview-server

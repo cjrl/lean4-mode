@@ -95,6 +95,7 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- Quitting Emacs no longer asks whether to kill the infoview's connections.
 - Selecting text with the mouse in a Lean file no longer gets stuck, nor
   leaves mouse tracking on for the rest of the session, which made every
   mouse movement a command.
