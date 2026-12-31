@@ -1021,7 +1021,10 @@ position; without this the infoview would wait for the next command."
           (make-network-process :name "lean4-infoview" :server t :host "127.0.0.1"
                                 :service t :family 'ipv4 :coding 'binary :noquery t
                                 :filter #'lean4-infoview--filter
-                                :sentinel #'lean4-infoview--sentinel))
+                                :sentinel #'lean4-infoview--sentinel
+                                ;; Connections don't inherit `:noquery'.
+                                :log (lambda (_server client _message)
+                                       (set-process-query-on-exit-flag client nil))))
     (add-hook 'post-command-hook #'lean4-infoview--post-command)
     (add-hook 'eglot-connect-hook #'lean4-infoview--server-connected)
     (add-hook 'eglot-managed-mode-hook #'lean4-infoview--buffer-managed)
