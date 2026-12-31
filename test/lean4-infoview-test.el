@@ -355,6 +355,9 @@ WHAT describes the condition in failure messages."
                            "the cursor in the hover")
     (lean4-ivtest-key "w" "w")
     (should (equal (car (lean4-ivtest-caret)) "P"))
+    ;; K is done a little after the hover shows; that leaves the cursor alone.
+    (sleep-for 0.2)
+    (should (equal (car (lean4-ivtest-caret)) "P"))
     (lean4-ivtest-key "Escape")
     (lean4-ivtest-wait-for "leanKeys.depth() === 0" "the hover to close")
     (should (equal (lean4-ivtest-caret) '("q" "hq : q" 5)))))
