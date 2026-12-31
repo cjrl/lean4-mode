@@ -10,6 +10,25 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
 ## [Unreleased]
 
 ### Added
+- `C-c C-t` (`lean4-accept-suggestion`) applies the "Try this" on the
+  current line; with a prefix argument it lists them (`lean4-actions.el`).
+  In the infoview, `RET` on a suggestion or another link clicks it.
+- A ⚒ after the last line of a proof that leaves goals unsolved, as in VS
+  Code. `lean4-show-unsolved-goals` changes or removes it.
+- `C-c C-u` (`lean4-import-unknown`) imports the modules of all unknown
+  names that only one module has, and `C-c C-q` (`lean4-format-buffer`)
+  formats the file, with Lean 4.38 or newer. Eglot's code actions and
+  renaming have keys: `C-c C-x` and `C-c C-e`.
+- In the infoview, `s` selects a term for widgets such as `conv?`, as
+  shift-click does, or after `v` the smallest term that holds the selected
+  text; `S` unselects all.
+- `C-c C-y` (`lean4-show-imports`) shows what a file imports, or what
+  imports it, as a tree (`lean4-hierarchy.el`; Lean 4.22 or newer).
+- `C-c C-v` (`lean4-compare-goals`) pins the goals at point and shows how
+  those at the cursor differ, down to the words (`lean4-compare.el`).
+- Project commands (`lean4-project.el`): create or download a project,
+  choose its version of Lean, update a dependency, remove what was built,
+  and fetch the Mathlib cache for the current file only.
 - `C-c C-p` (evil's `gK`, `lean4-peek-definition`) shows the source of the
   definition at point in a popup, without leaving your code or opening the
   file (`lean4-peek.el`). `j`/`k` scroll, `RET` goes there, `q` closes it.

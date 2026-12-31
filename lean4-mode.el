@@ -59,6 +59,10 @@
 (require 'lean4-docstring)
 (require 'lean4-hover)
 (require 'lean4-peek)
+(require 'lean4-actions)
+(require 'lean4-compare)
+(require 'lean4-hierarchy)
+(require 'lean4-project)
 
 ;; Silence byte-compiler
 (defvar markdown-code-lang-modes)
@@ -302,6 +306,13 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     (define-key map (kbd "C-c C-s") #'lean4-fold-toggle-all)
     (define-key map (kbd "C-c C-w") #'lean4-show-callers)
     (define-key map (kbd "C-c C-a") #'lean4-insert-hints)
+    (define-key map (kbd "C-c C-t") #'lean4-accept-suggestion)
+    (define-key map (kbd "C-c C-x") #'lean4-code-actions)
+    (define-key map (kbd "C-c C-u") #'lean4-import-unknown)
+    (define-key map (kbd "C-c C-e") #'lean4-rename)
+    (define-key map (kbd "C-c C-q") #'lean4-format-buffer)
+    (define-key map (kbd "C-c C-v") #'lean4-compare-goals)
+    (define-key map (kbd "C-c C-y") #'lean4-show-imports)
     (lean4-peek-define-keys map)
     (define-key map (kbd "RET") #'lean4-newline-and-indent)
     (define-key map (kbd "DEL") #'lean4-delete-backward-indentation)
@@ -317,6 +328,14 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Refresh file dependencies" lean4-refresh-file-dependencies t]
     ["Build project (lake build)" lean4-lake-build            t]
     ["Fetch Mathlib cache"  lean4-lake-cache-get               t]
+    ("Project"
+     ["Fetch Mathlib cache for this file" lean4-project-cache-get-file t]
+     ["Update a dependency..." lean4-project-update-dependency t]
+     ["Choose Lean version..." lean4-project-select-version    t]
+     ["Remove what was built" lean4-project-clean              t]
+     "---"
+     ["Create a project..." lean4-project-create               t]
+     ["Download a project..." lean4-project-clone              t])
     ["Customize lean4-mode" (customize-group 'lean4)           t]
     ["Show keystroke for symbol" lean4-describe-input      t]
     "---"
@@ -324,6 +343,14 @@ shuffle lines.  Instead, only clear whitespace from blank lines."
     ["Statements only (fold all)" lean4-fold-toggle-all       t]
     ["Who calls this" lean4-show-callers                       t]
     ["Insert inlay hints on line" lean4-insert-hints           t]
+    ["Show imports" lean4-show-imports                         t]
+    ["Compare goals with those here" lean4-compare-goals       t]
+    "---"
+    ["Accept \"Try this\"" lean4-accept-suggestion             t]
+    ["Lean's fixes at point..." lean4-code-actions             t]
+    ["Import unknown names" lean4-import-unknown               t]
+    ["Rename..." lean4-rename                                  t]
+    ["Format file" lean4-format-buffer                         t]
     "---"
     ["Peek definition" lean4-peek-definition                   t]
     ["Show definition in other window" lean4-show-definition-other-window t]
@@ -361,6 +388,7 @@ run only once for each time Emacs becomes idle.")
                 (and (eq lean4--idle-tick old-tick)
                      (not (eq lean4--idle-point old-point))))
         (lean4-info-buffer-refresh)
+        (lean4-compare-refresh)
         ;; Run the lean4-idle-hook
         (run-hooks 'lean4-idle-hook)))))
 
@@ -777,6 +805,7 @@ handle nesting themselves, so we just proceed."
           (cl-remove (cons server uri) lean4--diagnostics-pending :test #'equal))
     (lean4-with-uri-buffers server uri
       (lean4-info-buffer-refresh)
+      (lean4-compare-refresh)
       (flymake-start)
       (lean4-markers-update))))
 

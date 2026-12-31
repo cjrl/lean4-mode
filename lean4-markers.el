@@ -18,13 +18,17 @@
 
 ;;; Commentary:
 
-;; Two bits of feedback the Lean server sends that plain LSP clients drop:
+;; Feedback the Lean server sends that plain LSP clients drop:
 ;;
 ;; - "Goals accomplished" diagnostics.  The server only sends these
 ;;   (tagged `isSilent' and leanTag 2) to clients that advertise
 ;;   `lean.silentDiagnosticSupport'.  We advertise it, keep these
 ;;   diagnostics out of Flymake, and show a check mark in the fringe of
 ;;   each declaration whose proof is complete.
+;;
+;; - "Unsolved goals" errors (leanTag 1).  Flymake shows them like any
+;;   other error, over the whole proof; a mark at the end of its last
+;;   line shows where the proof has to go on.
 ;;
 ;; - "Imports are out of date" diagnostics.  When a file's dependencies
 ;;   change, the server asks the editor to restart the file.  We show a
@@ -45,6 +49,14 @@
   :type 'boolean
   :group 'lean4)
 
+(defcustom lean4-show-unsolved-goals " ⚒"
+  "What to show at the end of a proof that leaves goals unsolved.
+A string, shown after the line where the proof has to go on, or nil
+for nothing."
+  :type '(choice (string :tag "Text")
+                 (const :tag "Nothing" nil))
+  :group 'lean4)
+
 (defcustom lean4-stale-imports-action 'notify
   "What to do when the server reports that a file's imports are out of date.
 `notify' shows a header line with a button to rebuild the imports.
@@ -59,6 +71,11 @@ the diagnostic itself."
 (defface lean4-goals-accomplished-face
   '((t :inherit success))
   "Face for the fringe mark of a declaration whose proof is complete."
+  :group 'lean4)
+
+(defface lean4-unsolved-goals-face
+  '((t :inherit font-lock-keyword-face))
+  "Face for the mark where a proof leaves goals unsolved."
   :group 'lean4)
 
 (defface lean4-stale-imports-face
@@ -226,6 +243,57 @@ Nothing is redrawn if the marks are unchanged since the last call."
                 (overlay-put ov 'help-echo "Goals accomplished")
                 (push ov lean4-markers--overlays)))))))))
 
+;;;; Unsolved goals
+
+(defvar-local lean4-markers--unsolved-drawn nil
+  "The lines the unsolved goals marks were drawn on, and the version.")
+
+(defun lean4-markers--unsolved-line (diagnostic)
+  "Return the 0-based line where the proof of DIAGNOSTIC has to go on.
+Flymake's range ends with the first line; the proof's last line is in
+the `:fullRange'."
+  (let* ((range (or (plist-get diagnostic :fullRange) (plist-get diagnostic :range)))
+         (end (plist-get range :end))
+         (line (plist-get end :line)))
+    ;; A range that ends at the start of a line excludes that line.
+    (if (and (eql (plist-get end :character) 0)
+             (> line (plist-get (plist-get range :start) :line)))
+        (1- line)
+      line)))
+
+(defun lean4-markers--unsolved-lines ()
+  "Return the sorted 0-based lines to mark as leaving goals unsolved."
+  (when lean4-show-unsolved-goals
+    (sort (delete-dups
+           (cl-loop for d across lean4-markers--shown
+                    when (lean4-markers--tagged-p d lean4-markers--tag-unsolved-goals)
+                    collect (lean4-markers--unsolved-line d)))
+          #'<)))
+
+(defun lean4-markers-update-unsolved-goals ()
+  "Redraw what follows proofs with unsolved goals."
+  (let* ((lines (lean4-markers--unsolved-lines))
+         ;; The version: the same lines may be elsewhere after an edit.
+         (wanted (and lines (list lines lean4-markers--version lean4-show-unsolved-goals))))
+    (unless (equal wanted lean4-markers--unsolved-drawn)
+      (setq lean4-markers--unsolved-drawn wanted)
+      (save-restriction
+        (widen)
+        (remove-overlays (point-min) (point-max) 'lean4-unsolved-goals t)
+        (dolist (pos (lean4-markers--mark-line-starts lines))
+          (let* ((eol (save-excursion (goto-char pos) (line-end-position)))
+                 (ov (make-overlay eol eol))
+                 (mark (propertize (if (seq-every-p #'char-displayable-p
+                                                    lean4-show-unsolved-goals)
+                                       lean4-show-unsolved-goals
+                                     " (unsolved)")
+                                   'face 'lean4-unsolved-goals-face)))
+            ;; Keep the cursor before the mark when point is there.
+            (unless (string-empty-p mark)
+              (put-text-property 0 1 'cursor t mark))
+            (overlay-put ov 'lean4-unsolved-goals t)
+            (overlay-put ov 'after-string mark)))))))
+
 ;;;; Stale imports
 
 (defun lean4-markers--restart-button-action (&optional _event)
@@ -292,14 +360,18 @@ See `lean4-stale-imports-action'."
     (lean4-markers-update-stale-imports)))
 
 (defun lean4-markers-clear ()
-  "Delete the goals-accomplished overlays of this buffer, stray ones too."
+  "Delete all proof markers of this buffer, stray ones too."
+  (setq lean4-markers--unsolved-drawn nil)
   (save-restriction
     (widen)
+    (remove-overlays (point-min) (point-max) 'lean4-unsolved-goals t)
     (remove-overlays (point-min) (point-max) 'lean4-goals-accomplished t)))
 
 (defun lean4-markers-update ()
   "Redraw all markers in the current buffer from the last diagnostics."
+  ;; First: this may clear all marks.
   (lean4-markers-update-goals-accomplished)
+  (lean4-markers-update-unsolved-goals)
   (lean4-markers-update-stale-imports))
 
 (provide 'lean4-markers)
