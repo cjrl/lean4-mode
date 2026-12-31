@@ -295,6 +295,7 @@ The captions are drawn onto the video afterwards, from titles.txt."
         (with-timeout (90 (error "Lean did not start"))
           (while (not (eglot-current-server)) (demo-wait 0.3))
           (demo-wait 6))
+        (lean4-infoview-install)        ; without asking
         (lean4-infoview-open)
         (with-timeout (60 (error "The infoview did not load"))
           (while (not (lean4-infoview--ready-clients)) (demo-wait 0.3)))

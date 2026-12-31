@@ -103,6 +103,10 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   Emacs 30.2 as well as the built-in Eglot.
 
 ### Changed (affects existing setups)
+- The infoview package is no longer downloaded without asking: the first
+  `lean4-infoview-open` or `lean4-infoview-toggle` asks. After a no, opening
+  it from a hook stays quiet for the session; the commands ask again.
+  `M-x lean4-infoview-install` downloads it without a question.
 - File progress looks like VS Code's: a thin bar in your theme's warning
   colour at the edge of the fringe, shown only once Lean has been at it
   for `lean4-file-progress-delay` (0.5 s), instead of a full-width
@@ -114,6 +118,9 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- In the infoview, keys typed right after `K` or `Escape` are no longer
+  undone: the cursor could jump back to where it was when the hover opened
+  or closed.
 - Quitting Emacs no longer asks whether to kill the infoview's connections.
 - Selecting text with the mouse in a Lean file no longer gets stuck, nor
   leaves mouse tracking on for the rest of the session, which made every

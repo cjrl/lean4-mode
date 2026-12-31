@@ -1416,6 +1416,52 @@ no language server is started."
              ,@body)
          (lean4-infoview-stop)))))
 
+;; `y-or-n-p' and the download are replaced: ASKED and INSTALLED count them.
+(ert-deftest lean4-test-infoview-asks-before-download ()
+  (lean4-test-with-temp-dir dir
+    (let ((lean4-infoview-directory dir)
+          (lean4-infoview-display 'none)
+          (lean4-infoview--declined nil)
+          (inhibit-message t)
+          (asked 0) (installed 0) (answer nil))
+      (cl-letf (((symbol-function 'y-or-n-p)
+                 (lambda (&rest _)
+                   (cl-incf asked)
+                   (if (eq answer 'quit) (signal 'quit nil) answer)))
+                ((symbol-function 'url-copy-file)
+                 (lambda (&rest _) (error "Unexpected download")))
+                ((symbol-function 'lean4-infoview-install)
+                 (lambda (&rest _)
+                   (cl-incf installed)
+                   (lean4-test-touch dir (format "package-%s/dist/loader.production.min.js"
+                                                 lean4-infoview-package-version)))))
+        (unwind-protect
+            (progn
+              ;; No: nothing is downloaded or started, and nothing signals,
+              ;; so a mode hook goes on.
+              (should-not (lean4-infoview-open))
+              (should (equal (list asked installed) '(1 0)))
+              (should-not (lean4-infoview-url))
+              ;; From Lisp, such as that hook in the next file: not again.
+              (should-not (lean4-infoview-open))
+              (should (= asked 1))
+              ;; The commands do ask again.
+              (should-not (call-interactively #'lean4-infoview-open))
+              (should-not (call-interactively #'lean4-infoview-toggle))
+              (should (equal (list asked installed) '(3 0)))
+              ;; Quitting the question counts as a no.
+              (setq lean4-infoview--declined nil answer 'quit)
+              (should (eq (condition-case nil (lean4-infoview-open) (quit 'quit)) 'quit))
+              (should-not (lean4-infoview-open))
+              (should (equal (list asked installed) '(4 0)))
+              ;; Yes: downloaded and started; afterwards there is no question.
+              (setq answer t)
+              (should (call-interactively #'lean4-infoview-open))
+              (should (equal (list asked installed) '(5 1)))
+              (should (lean4-infoview-open))
+              (should (equal (list asked installed) '(5 1))))
+          (lean4-infoview-stop))))))
+
 (defun lean4-test-http-raw (url chunks count)
   "Send CHUNKS (strings) on one connection to URL; return COUNT responses.
 Each response is (STATUS . BODY).  The server keeps connections open,

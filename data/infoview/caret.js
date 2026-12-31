@@ -69,7 +69,8 @@ let linewise = false    // V rather than v
 let lastSearch = null   // {query, backward}
 let layoutCache = null
 let lastScope = null
-const saved = []        // positions to return to when a hover closes
+let moved = true        // whether the cursor moved since it entered a hover
+const saved = []        // where the cursor was in the scopes around the hover
 
 const plain = text => text?.replace(/ /g, ' ')
 
@@ -143,12 +144,36 @@ new MutationObserver(records => {
 }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['open', 'style', 'hidden'] })
 window.addEventListener('resize', () => { layoutCache = null; scheduleRender() })
 
+// Entering a hover puts the cursor at its beginning; leaving one, back
+// where it was opened from.  Everything that uses the cursor's position
+// calls this first, so that a key pressed as soon as a hover opens or
+// closes, before the code that opened or closed it is done, counts.
+function enterScope() {
+    const root = scope()
+    if (root === lastScope) return
+    const back = saved.findIndex(s => s.root === root)
+    if (back >= 0) {
+        ({ pos, lastPoint } = saved[back])
+        saved.length = back
+        moved = true
+    } else if (root?.classList.contains('tooltip')) {
+        saved.push({ root: lastScope, pos, lastPoint })
+        pos = null
+        lastPoint = null
+        moved = false
+    }
+    lastScope = root
+}
+
 // The index of the character the cursor is on, finding it again after
 // the page changed: same text node, else the same place on screen.
 let lastPoint = null
 function current() {
+    enterScope()
     const { chars } = layout()
     if (!chars.length) return -1
+    // The answer replaces the hover's placeholder, and may move it.
+    if (!moved) pos = lastPoint = null
     if (pos) {
         const i = chars.findIndex(c => c.node === pos.node && c.offset === pos.offset)
         if (i >= 0) return i
@@ -169,6 +194,8 @@ function current() {
 }
 
 function setIndex(i, keepGoal = false) {
+    enterScope()
+    moved = true
     const { chars } = layout()
     if (!chars.length) { pos = null; return render() }
     const c = chars[Math.max(0, Math.min(chars.length - 1, i))]
@@ -283,14 +310,8 @@ function render(scroll = false) {
         return undefined
     }
     if (!caretEl.isConnected) document.body.appendChild(caretEl)
-    const { chars, root } = layout()
-    if (root !== lastScope) {
-        lastScope = root
-        // Entering a hover starts at its beginning; leaving one, back
-        // where it was opened from.
-        if (root?.classList.contains('tooltip')) { pos = null; lastPoint = null }
-    }
-    const i = chars.length ? current() : -1
+    const { chars } = layout()
+    const i = current()
     const c = chars[i]
     if (!c) { caretEl.hidden = true; return undefined }
     const font = getComputedStyle(c.node.parentElement)
@@ -574,12 +595,9 @@ async function openHover() {
     const c = layout().chars[current()]
     const term = termAt(c)
     if (!term) return 0
-    saved.push({ ...pos })
     leanKeys.setCurrentTerm(term)
     const depth = await leanKeys.hover()
     layoutCache = null
-    pos = null
-    lastPoint = null
     render(true)
     return depth
 }
@@ -587,8 +605,6 @@ async function openHover() {
 async function closeHover() {
     const depth = await leanKeys.close()
     layoutCache = null
-    pos = saved.pop() ?? null
-    while (saved.length > depth) saved.pop()
     render(true)
     return depth
 }

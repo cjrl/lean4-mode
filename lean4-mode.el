@@ -82,6 +82,7 @@
 (declare-function lean4-infoview-forward-diagnostics "lean4-infoview")
 (autoload 'lean4-infoview-open "lean4-infoview" "Show the Lean infoview." t)
 (autoload 'lean4-infoview-toggle "lean4-infoview" "Open or close the Lean infoview." t)
+(autoload 'lean4-infoview-install "lean4-infoview" "Download the Lean infoview package." t)
 (autoload 'lean4-infoview-stop "lean4-infoview" "Close the Lean infoview." t)
 
 (defun lean4-refresh-file-dependencies ()
