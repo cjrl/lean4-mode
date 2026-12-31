@@ -477,7 +477,10 @@ about, unless there is none."
 ;; way, so from the moment the mouse rests on a term until its popup
 ;; closes, mouse motion is tracked too, by a handler in
 ;; `special-event-map' (which runs no command hooks).  Any command,
-;; such as a click starting a drag, stops that first.
+;; such as a click starting a drag, stops that first, and during the drag
+;; the mouse is left to whoever tracks it.  Our handler would take the
+;; motion that the drag is waiting for; and `track-mouse' would stay on for
+;; good, as we and the drag each restore the value the other had set.
 
 (defvar-local lean4-hover--tracker nil
   "Overlay over the whole buffer whose `help-echo' reports the mouse.")
@@ -536,8 +539,10 @@ about, unless there is none."
 
 (defun lean4-hover--help-echo (window _object pos)
   "Note that the mouse is over POS in WINDOW; show no tooltip.
-This is the `help-echo' of `lean4-hover--tracker'."
-  (when (windowp window)
+This is the `help-echo' of `lean4-hover--tracker'.
+Do nothing while something else, such as a drag, tracks the mouse."
+  (when (and (windowp window)
+             (or lean4-hover--tracking (not track-mouse)))
     (lean4-hover--mouse-at window pos))
   nil)
 
@@ -558,7 +563,10 @@ A command that scrolls the popup itself keeps it."
       (unless (and (consp event) (consp (cdr event)) (posnp (event-start event))
                    (windowp (posn-window (event-start event)))
                    (lean4-hover--popup-frame-p (window-frame (posn-window (event-start event)))))
-        (lean4-hover-hide)))))
+        (lean4-hover-hide))
+      ;; A press in the popup may start a drag there.
+      (when (memq 'down (event-modifiers event))
+        (lean4-hover--track nil)))))
 
 (defvar lean4-hover--idle-timer nil
   "Idle timer showing the popup for the term at point.")
