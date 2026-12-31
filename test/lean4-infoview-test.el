@@ -348,6 +348,7 @@ WHAT describes the condition in failure messages."
   "K shows the type of the term under the cursor, which then moves in the hover."
   (lean4-ivtest-with-goals
     (lean4-infoview-search "hq")
+    (lean4-ivtest-wait-for "leanKeys.caret().lineText === 'hq : q'" "the search")
     (lean4-ivtest-key "$")
     (should (equal (lean4-ivtest-eval "leanKeys.caret().term") "q"))
     (lean4-ivtest-key "K")
@@ -361,6 +362,29 @@ WHAT describes the condition in failure messages."
     (lean4-ivtest-key "Escape")
     (lean4-ivtest-wait-for "leanKeys.depth() === 0" "the hover to close")
     (should (equal (lean4-ivtest-caret) '("q" "hq : q" 5)))))
+
+;; React may show the hover or remove it a while before K or Escape is done.
+(ert-deftest lean4-ivtest-text-cursor-hover-fast-keys ()
+  "Keys pressed as soon as a hover opens or closes are not lost."
+  (lean4-ivtest-with-goals
+    (lean4-infoview-search "hq")
+    (lean4-ivtest-wait-for "leanKeys.caret().lineText === 'hq : q'" "the search")
+    (lean4-ivtest-key "$")
+    (cl-flet ((press-when (key condition &rest keys)
+                (lean4-ivtest-eval
+                 (format "(async () => {
+                            const done = leanKeys.key('%s');
+                            const end = Date.now() + 10000;
+                            while (!(%s) && Date.now() < end) await new Promise(r => setTimeout(r, 0));
+                            for (const k of %s) leanKeys.key(k);
+                            await done;
+                            return true })()"
+                         key condition (json-encode (vconcat keys))))))
+      (press-when "K" "leanKeys.depth() === 1 && leanKeys.caret()?.lineText === 'q : Prop'"
+                  "w" "w")
+      (should (equal (car (lean4-ivtest-caret)) "P"))
+      (press-when "Escape" "leanKeys.depth() === 0" "h" "h")
+      (should (equal (lean4-ivtest-caret) '(":" "hq : q" 3))))))
 
 (ert-deftest lean4-ivtest-text-cursor-from-emacs ()
   "The commands the xwidget buffer binds move the cursor; the toggle switches modes."
