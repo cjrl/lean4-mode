@@ -69,6 +69,7 @@ let linewise = false    // V rather than v
 let lastSearch = null   // {query, backward}
 let layoutCache = null
 let lastScope = null
+let moved = false       // whether the cursor moved since K, or since a hover opened
 const saved = []        // positions to return to when a hover closes
 
 const plain = text => text?.replace(/ /g, ' ')
@@ -147,6 +148,7 @@ window.addEventListener('resize', () => { layoutCache = null; scheduleRender() }
 // the page changed: same text node, else the same place on screen.
 let lastPoint = null
 function current() {
+    enterScope()
     const { chars } = layout()
     if (!chars.length) return -1
     if (pos) {
@@ -168,7 +170,18 @@ function current() {
     return best
 }
 
+// Entering a hover starts at its beginning; leaving one, back where it
+// was opened from.  Keys can arrive before the hover is rendered.
+function enterScope() {
+    const { root } = layout()
+    if (root === lastScope) return
+    lastScope = root
+    if (root?.classList.contains('tooltip')) { pos = null; lastPoint = null; moved = false }
+}
+
 function setIndex(i, keepGoal = false) {
+    enterScope()
+    moved = true
     const { chars } = layout()
     if (!chars.length) { pos = null; return render() }
     const c = chars[Math.max(0, Math.min(chars.length - 1, i))]
@@ -283,13 +296,8 @@ function render(scroll = false) {
         return undefined
     }
     if (!caretEl.isConnected) document.body.appendChild(caretEl)
-    const { chars, root } = layout()
-    if (root !== lastScope) {
-        lastScope = root
-        // Entering a hover starts at its beginning; leaving one, back
-        // where it was opened from.
-        if (root?.classList.contains('tooltip')) { pos = null; lastPoint = null }
-    }
+    enterScope()
+    const { chars } = layout()
     const i = chars.length ? current() : -1
     const c = chars[i]
     if (!c) { caretEl.hidden = true; return undefined }
@@ -576,10 +584,12 @@ async function openHover() {
     if (!term) return 0
     saved.push({ ...pos })
     leanKeys.setCurrentTerm(term)
+    moved = false
     const depth = await leanKeys.hover()
     layoutCache = null
-    pos = null
-    lastPoint = null
+    // The hover's text may have replaced a placeholder: start at its
+    // beginning, unless the cursor has been moved in it meanwhile.
+    if (!moved) { pos = null; lastPoint = null }
     render(true)
     return depth
 }
