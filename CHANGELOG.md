@@ -118,6 +118,8 @@ at commit `1d83698`, itself the Eglot port of `lean4-mode`
   reads [Restart file].
 
 ### Fixed
+- Lean's messages no longer break after the package is compiled against a
+  newer Flymake than Emacs runs, as straight.el may do.
 - In the infoview, keys typed right after `K` or `Escape` are no longer
   undone: the cursor could jump back to where it was when the hover opened
   or closed.

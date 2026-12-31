@@ -627,8 +627,11 @@ this covers jumps made by other means."
 ;; we keep it and only flatten MESSAGE.  Older Flymake needs a string.
 
 (defconst lean4--flymake-structured-text-p
+  ;; `funcall' keeps the compiler from answering this for good: it may
+  ;; see another Flymake than the one Emacs runs, as with straight.el.
   (and (fboundp 'cl-struct-slot-info)
-       (assq 'message (ignore-errors (cl-struct-slot-info 'flymake--diag)))
+       (assq 'message (ignore-errors
+                        (funcall (symbol-function 'cl-struct-slot-info) 'flymake--diag)))
        t)
   "Non-nil if Flymake accepts diagnostic text as (ORIGIN CODE MESSAGE).")
 

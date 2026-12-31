@@ -1503,6 +1503,19 @@ so responses are delimited by their Content-Length."
                           "\r\n" (or body "")))
         1)))
 
+(ert-deftest lean4-test-flymake-version-checked-at-load ()
+  "Compiling against another Flymake doesn't settle which one Emacs runs."
+  (let* ((form (with-temp-buffer
+                 (insert-file-contents (locate-library "lean4-mode.el"))
+                 (search-forward "(defconst lean4--flymake-structured-text-p")
+                 (goto-char (match-beginning 0))
+                 (nth 2 (read (current-buffer)))))
+         (compiled (cl-letf (((symbol-function 'cl-struct-slot-info)
+                              (lambda (_) '((message)))))
+                     (byte-compile `(lambda () ,form)))))
+    (cl-letf (((symbol-function 'cl-struct-slot-info) (lambda (_) '((text)))))
+      (should-not (funcall compiled)))))
+
 (ert-deftest lean4-test-infoview-quits-without-asking ()
   "Neither the server nor its connections make Emacs ask before exiting."
   (lean4-test-with-infoview-server
