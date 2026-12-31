@@ -149,6 +149,7 @@ window manager) is pending; that input is dropped."
           (xwc-wait (lambda () (flymake-diagnostics)) 60)
           (xwc-hover-checks)
           (lean4-itest--goto "exact hq")
+          (lean4-infoview-install)      ; without asking
           (lean4-infoview-open))
         (let* ((buf (lean4-infoview-xwidget-buffer))
                (win (and buf (get-buffer-window buf)))

@@ -85,6 +85,7 @@ WHAT describes the condition in failure messages."
         (lean4-itest--wait-until (lambda () (seq-some #'lean4-itest--error-p (flymake-diagnostics)))
                                  "diagnostics")
         (lean4-itest--goto "exact hq")
+        (lean4-infoview-install)        ; without asking
         (let ((url (lean4-infoview-start)))
           (setq lean4-ivtest--lines nil
                 lean4-ivtest--driver

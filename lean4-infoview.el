@@ -37,7 +37,8 @@
 ;; best).  See `lean4-infoview-display'.
 ;;
 ;; The infoview package is downloaded from the npm registry on first
-;; use, pinned to `lean4-infoview-package-version' and checked against
+;; use, after asking (or by `lean4-infoview-install'), pinned to
+;; `lean4-infoview-package-version' and checked against
 ;; `lean4-infoview-package-integrity'.
 
 ;;; Code:
@@ -172,6 +173,30 @@ With FORCE (interactively, a prefix argument), reinstall it."
             (message "Installed @leanprover/infoview %s in %s" version dir))
         (delete-file tarball))))
   (lean4-infoview--dist-dir))
+
+(defvar lean4-infoview--declined nil
+  "The package version whose download the user declined in this session.")
+
+(defun lean4-infoview--ensure-installed (&optional ask-again)
+  "Return non-nil if the infoview package is installed, offering to download it.
+After a no, don't ask again in this session unless ASK-AGAIN, so that
+opening the infoview from a hook doesn't ask for every file."
+  (cond
+   ((lean4-infoview-installed-p))
+   ((and (or ask-again
+             (not (equal lean4-infoview--declined lean4-infoview-package-version)))
+         (progn
+           ;; Set first, so that quitting the question counts as a no.
+           (setq lean4-infoview--declined lean4-infoview-package-version)
+           (y-or-n-p (format "Download the Lean infoview (@leanprover/infoview %s) from npmjs.org? "
+                             lean4-infoview-package-version))))
+    (setq lean4-infoview--declined nil)
+    (lean4-infoview-install)
+    t)
+   (t
+    (message "The Lean infoview is not installed; %s downloads it"
+             (substitute-command-keys "\\[lean4-infoview-install]"))
+    nil)))
 
 ;;;; State
 
@@ -1013,9 +1038,19 @@ position; without this the infoview would wait for the next command."
 
 ;;;; Starting and showing
 
-(defun lean4-infoview-start ()
-  "Start the infoview server (installing the package if needed); return its URL."
-  (lean4-infoview-install)
+(defun lean4-infoview-start (&optional ask-again)
+  "Start the infoview server and return its URL.
+If the infoview package is not installed, ask whether to download it,
+and return nil if the answer is no.  After a no, only ask again in this
+session if ASK-AGAIN is non-nil."
+  (when (lean4-infoview--ensure-installed ask-again)
+    (lean4-infoview--start-server)
+    (when (derived-mode-p 'lean4-mode)
+      (setq lean4-infoview--last-buffer (current-buffer)))
+    (lean4-infoview-url)))
+
+(defun lean4-infoview--start-server ()
+  "Start the infoview server unless it is running."
   (unless (process-live-p lean4-infoview--server)
     (setq lean4-infoview--server
           (make-network-process :name "lean4-infoview" :server t :host "127.0.0.1"
@@ -1031,10 +1066,7 @@ position; without this the infoview would wait for the next command."
     (advice-add 'eglot-handle-notification :before #'lean4-infoview--notification-advice)
     (advice-add 'jsonrpc-notify :before #'lean4-infoview--client-notification-advice)
     (add-hook 'enable-theme-functions #'lean4-infoview--schedule-style)
-    (add-hook 'disable-theme-functions #'lean4-infoview--schedule-style))
-  (when (derived-mode-p 'lean4-mode)
-    (setq lean4-infoview--last-buffer (current-buffer)))
-  (lean4-infoview-url))
+    (add-hook 'disable-theme-functions #'lean4-infoview--schedule-style)))
 
 (defun lean4-infoview-stop ()
   "Stop the infoview server and close the infoview."
@@ -1123,10 +1155,12 @@ An infoview buffer that is already open is reused (and reloaded)."
     (display-buffer-in-side-window buf '((side . right) (window-width . 0.4)))
     buf))
 
-(defun lean4-infoview-open ()
-  "Show the Lean infoview, as in VS Code, for the current Lean buffer."
-  (interactive)
-  (let ((url (lean4-infoview-start)))
+(defun lean4-infoview-open (&optional ask-again)
+  "Show the Lean infoview, as in VS Code, for the current Lean buffer.
+The first time, ask whether to download the infoview package.  From
+Lisp, a no lasts for the session unless ASK-AGAIN is non-nil."
+  (interactive (list t))
+  (when-let* ((url (lean4-infoview-start ask-again)))
     (pcase (cond ((eq lean4-infoview-display 'none) 'none)
                  ((lean4-infoview--xwidget-p) 'xwidget)
                  (t 'browser))
@@ -1144,12 +1178,13 @@ An infoview buffer that is already open is reused (and reloaded)."
          (browse-url url))))
     url))
 
-(defun lean4-infoview-toggle ()
-  "Open the infoview, or close it if it is open."
-  (interactive)
+(defun lean4-infoview-toggle (&optional ask-again)
+  "Open the infoview, or close it if it is open.
+ASK-AGAIN is as for `lean4-infoview-open'."
+  (interactive (list t))
   (if (process-live-p lean4-infoview--server)
       (lean4-infoview-stop)
-    (lean4-infoview-open)))
+    (lean4-infoview-open ask-again)))
 
 ;;;; Keyboard layer (for xwidget buffers, where Emacs owns the keyboard)
 

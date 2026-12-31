@@ -41,8 +41,9 @@ Install one package and open a `.lean` file.
 `M-x lean4-infoview-toggle` opens the infoview beside your code. It is not a
 reimplementation: Emacs hosts the npm package the VS Code extension itself
 uses and relays its requests to Lean through Eglot, so every feature and
-every user widget (ProofWidgets, `#html`, your own) just works. It is
-downloaded on first use, pinned and checksum-verified; no Node.js needed.
+every user widget (ProofWidgets, `#html`, your own) just works. Emacs
+asks before downloading it on first use (`M-x lean4-infoview-install` does
+it by hand); it is pinned and checksum-verified, and needs no Node.js.
 
 With an Emacs built with xwidgets it opens in a side window; otherwise in a
 Chrome/Chromium app window, or your browser. It takes its colours and font
